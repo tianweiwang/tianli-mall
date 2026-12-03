@@ -286,9 +286,11 @@ def phpinfo_value(text, name):
     return values[0]
 
 
-def fills_env(order):
-    """PHP registers $_ENV only when variables_order contains E; phpinfo prints an empty one as "no value"."""
-    return VARIABLES_ORDER.fullmatch(order) is not None and 'E' in order.upper()
+def registers(order, required):
+    """PHP fills a superglobal only when its letter is in variables_order (either case); phpinfo prints an
+    empty order as "no value". $_ENV (E) carries the checked keys, $_SERVER (S) the request data ThinkPHP
+    routes on and the argv its console parses; FPM requests also need $_GET / $_POST / $_COOKIE."""
+    return VARIABLES_ORDER.fullmatch(order) is not None and set(required) <= set(order.upper())
 
 
 def fpm_pools(dump):
@@ -318,23 +320,25 @@ def require_candidate_reads_environment(docker, image_id):
 
     The application reads bare MARKETPLACE_* / DATABASE_* keys through $_ENV, which PHP fills only when
     variables_order contains E; the checker pins EGPCS, so a candidate on php.ini-production (GPCS) would
-    pass the check and then ignore those values. PHP-FPM workers additionally need clear_env = no and no
-    env[...] replacing a checked key. Supervisor starts the FPM master as the image user (probed the same
-    way) and the CLI workers as www-data. Command-line -d flags in Supervisor are image-owned and reviewed.
+    pass the check and then ignore those values. FPM must keep all of EGPCS (a request without $_GET or
+    $_SERVER breaks routing); the CLI workers need E and S (console argv). PHP-FPM workers additionally need
+    clear_env = no and no env[...] replacing a checked key. Supervisor starts the FPM master as the image
+    user (probed the same way) and the CLI workers as www-data. Command-line -d flags in Supervisor are
+    image-owned and reviewed.
     """
     reason = 'PRODUCTION_ENVIRONMENT_REQUIRED'
-    for user, command, api in ((None, 'exec php-fpm -i', 'FPM/FastCGI'),
-                               ('33:33', 'exec php -i', 'Command Line Interface')):
+    for user, command, api, required in ((None, 'exec php-fpm -i', 'FPM/FastCGI', 'EGPCS'),
+                                         ('33:33', 'exec php -i', 'Command Line Interface', 'ES')):
         info = probe_image(docker, image_id, user, command)
         require(phpinfo_value(info, 'Server API') == api, reason)
         orders = phpinfo_value(info, 'variables_order').split(' => ')
-        require(len(orders) == 2 and all(fills_env(order) for order in orders), reason)
+        require(len(orders) == 2 and all(registers(order, required) for order in orders), reason)
     pools = fpm_pools(probe_image(docker, image_id, None, 'exec php-fpm -tt 2>&1'))
     require(pools, reason)
     for settings in pools.values():
         require(settings.get('clear_env') == {'no'}, reason)
         for key in ('php_value[variables_order]', 'php_admin_value[variables_order]'):
-            require(all(fills_env(value) for value in settings.get(key, ())), reason)
+            require(all(registers(value, 'EGPCS') for value in settings.get(key, ())), reason)
         require(not any(key.startswith('env[') and key.endswith(']') and key[4:-1] in ENV_KEYS for key in settings),
                 reason)
 

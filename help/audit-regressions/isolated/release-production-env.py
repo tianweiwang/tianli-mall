@@ -6,9 +6,10 @@ directory. The release path must stop before the checker container (and therefor
 connection) when APP_ENV is not production or a test-payment switch is set in the process environment.
 The PHP service may not mount over, or redirect, image-owned PHP / PHP-FPM / Supervisor configuration:
 a pool file with env[APP_ENV] would replace the checked value. The candidate image itself is probed offline
-(fake Docker here): its FPM and CLI must keep E in variables_order and every FPM pool must keep clear_env = no
-without env[...] for a checked key, otherwise the bare MARKETPLACE_* / DATABASE_* values the checker read
-would never reach the application.
+(fake Docker here): its FPM must keep all of EGPCS in variables_order (pool overrides included), its CLI E and
+S, and every FPM pool must keep clear_env = no without env[...] for a checked key, otherwise the bare
+MARKETPLACE_* / DATABASE_* values the checker read would never reach the application, or requests and
+console commands would lose $_GET / $_SERVER.
 """
 import contextlib
 import importlib.util
@@ -344,12 +345,24 @@ try:
     expect(paired(commands[CLI_INFO], '--user', '33:33'), 'PROBE_CLI_AS_WWW_DATA')
     expect('--user' not in commands[FPM_INFO] and '--user' not in commands[FPM_DUMP], 'PROBE_FPM_AS_IMAGE_USER')
     expect(probe(outputs(fpm=info('FPM/FastCGI', 'egpcs')))[0] is None, 'PROBE_LOWERCASE_E_ACCEPTED')
+    # The CLI workers need only $_ENV and $_SERVER (console argv); FPM requests need every superglobal.
+    expect(probe(outputs(cli=info('Command Line Interface', 'ES')))[0] is None, 'PROBE_CLI_ES_ACCEPTED')
+    expect(probe(outputs(cli=info('Command Line Interface', 'EPCS')))[0] is None, 'PROBE_CLI_EPCS_ACCEPTED')
+    expect(probe(outputs(tt=dump(pool('\tphp_value[variables_order] = SCPGE'))))[0] is None,
+           'PROBE_POOL_ANY_ORDER_ACCEPTED')
     expect(probe(outputs(tt=dump(pool('\tphp_admin_value[variables_order] = EGPCS', '\tenv[TZ] = UTC'))))[0] is None,
            'PROBE_POOL_E_AND_OTHER_ENV_ACCEPTED')
     for label, texts in (
             ('FPM_GPCS', outputs(fpm=info('FPM/FastCGI', 'GPCS'))),
             ('FPM_MASTER_GPCS', outputs(fpm=info('FPM/FastCGI', 'EGPCS', 'GPCS'))),
+            ('FPM_EPCS', outputs(fpm=info('FPM/FastCGI', 'EPCS'))),
+            ('FPM_EGPC', outputs(fpm=info('FPM/FastCGI', 'EGPC'))),
+            ('FPM_EGCS', outputs(fpm=info('FPM/FastCGI', 'EGCS'))),
+            ('FPM_EGPS', outputs(fpm=info('FPM/FastCGI', 'EGPS'))),
+            ('FPM_MASTER_EPCS', outputs(fpm=info('FPM/FastCGI', 'EGPCS', 'EPCS'))),
             ('CLI_GPCS', outputs(cli=info('Command Line Interface', 'GPCS'))),
+            ('CLI_EGPC', outputs(cli=info('Command Line Interface', 'EGPC'))),
+            ('CLI_MASTER_E', outputs(cli=info('Command Line Interface', 'EGPCS', 'E'))),
             ('CLI_NO_VALUE', outputs(cli=info('Command Line Interface', 'no value'))),
             ('FPM_WRONG_SAPI', outputs(fpm=info('Command Line Interface'))),
             ('CLI_WRONG_SAPI', outputs(cli=info('FPM/FastCGI'))),
@@ -357,6 +370,9 @@ try:
             ('CLI_ORDER_TWICE', outputs(cli=info('Command Line Interface') + 'variables_order => GPCS => GPCS\n')),
             ('POOL_ADMIN_GPCS', outputs(tt=dump(pool('\tphp_admin_value[variables_order] = GPCS')))),
             ('POOL_VALUE_GPCS', outputs(tt=dump(pool('\tphp_value[variables_order] = GPCS')))),
+            ('POOL_VALUE_EPCS', outputs(tt=dump(pool('\tphp_value[variables_order] = EPCS')))),
+            ('POOL_ADMIN_EGPC', outputs(tt=dump(pool('\tphp_admin_value[variables_order] = EGPC')))),
+            ('POOL_ADMIN_ES', outputs(tt=dump(pool('\tphp_admin_value[variables_order] = ES')))),
             ('POOL_CLEAR_ENV', outputs(tt=dump(pool(clear_env='yes')))),
             ('POOL_CLEAR_ENV_MISSING', outputs(tt=dump(('www', ['\tuser = www-data'])))),
             ('SECOND_POOL_CLEAR_ENV', outputs(tt=dump(pool(), ('admin', ['\tclear_env = yes'])))),
