@@ -7,7 +7,7 @@ declare(strict_types=1);
  * Release targets must be production with test payment off. APP_ENV is the raw process value the application
  * compares exactly; the switch is read from the process and from the mounted .env with think\Env's own rules.
  */
-function marketplace_pre_up_require_production(string $configPath): void
+function marketplace_pre_up_require_production(string $configPath): \think\Env
 {
     if (getenv('APP_ENV') !== 'production') throw new RuntimeException('PRODUCTION_ENVIRONMENT_REQUIRED');
     foreach (['PHP_MARKETPLACE_PAYMENT_TEST_ENABLED', 'MARKETPLACE_PAYMENT_TEST_ENABLED'] as $key) {
@@ -27,6 +27,61 @@ function marketplace_pre_up_require_production(string $configPath): void
     if ($env->get('marketplace.payment.test_enabled', false) !== false) {
         throw new RuntimeException('PRODUCTION_ENVIRONMENT_REQUIRED');
     }
+    return $env;
+}
+
+/** PublicCatalogQuery::OWNED_ROOTS; the regression test compares the two lists. */
+const MARKETPLACE_PRE_UP_OWNED_ROOTS = ['store_product', 'system_attachment', 'system_attachment_category',
+    'shipping_templates', 'store_product_rule'];
+
+/**
+ * The public catalog must answer before traffic switches: PublicCatalogQuery reads the self-operated ID and its
+ * merchant row even while the marketplace switch is off, so a missing ID passes every health check and then fails
+ * every product read. Same think\Env values, same ownership checks, then the real public product read.
+ */
+function marketplace_pre_up_require_catalog(PDO $pdo, string $prefix, \think\Env $env): void
+{
+    if (preg_match('/\A[A-Za-z0-9_]{0,32}\z/D', $prefix) !== 1) throw new RuntimeException('CATALOG_UNAVAILABLE');
+    $enabled = $env->get('marketplace.enabled', false);
+    $self = $env->get('marketplace.self_operated_mer_id', null);
+    if (is_string($self) && preg_match('/\A[1-9][0-9]{0,9}\z/D', $self) === 1) $self = (int)$self;
+    if (!is_bool($enabled) || !is_int($self) || $self < 1 || $self > 4294967295) {
+        throw new RuntimeException('CATALOG_UNAVAILABLE');
+    }
+    $merchant = '`' . $prefix . 'marketplace_merchant`';
+    $value = static function (string $sql, array $parameters = []) use ($pdo): mixed {
+        $statement = $pdo->prepare($sql);
+        $statement->execute($parameters);
+        return $statement->fetchColumn();
+    };
+    try {
+        if (!$value('SELECT mer_id FROM ' . $merchant . ' WHERE mer_id=? LIMIT 1', [$self])) {
+            throw new RuntimeException('CATALOG_UNAVAILABLE');
+        }
+        if ($enabled) {
+            foreach (MARKETPLACE_PRE_UP_OWNED_ROOTS as $table) {
+                $root = '`' . $prefix . $table . '`';
+                if ((string)$value('SELECT COUNT(*) FROM ' . $root . ' WHERE mer_id IS NULL OR mer_id<=0') !== '0'
+                    || $value('SELECT ownership_root.mer_id FROM ' . $root . ' ownership_root WHERE ownership_root.mer_id>0'
+                        . ' AND NOT EXISTS (SELECT ownership_merchant.mer_id FROM ' . $merchant . ' ownership_merchant'
+                        . ' WHERE ownership_merchant.mer_id=ownership_root.mer_id) LIMIT 1') !== false) {
+                    throw new RuntimeException('CATALOG_UNAVAILABLE');
+                }
+            }
+        }
+        $count = $value('SELECT COUNT(*) FROM `' . $prefix . 'store_product` catalog_root WHERE catalog_root.mer_id>0'
+            . ' AND catalog_root.review_status=2 AND catalog_root.is_show=1 AND catalog_root.is_del=0'
+            . ($enabled ? '' : ' AND catalog_root.mer_id=?')
+            . ' AND EXISTS (SELECT catalog_merchant.mer_id FROM ' . $merchant . ' catalog_merchant'
+            . ' WHERE catalog_merchant.mer_id=catalog_root.mer_id AND catalog_merchant.review_status=1'
+            . ' AND catalog_merchant.security_locked=0 AND catalog_merchant.closed_at IS NULL)'
+            . ' AND NOT EXISTS (SELECT ordinary_native_advance.id FROM `' . $prefix . 'store_advance` ordinary_native_advance'
+            . ' WHERE ordinary_native_advance.product_id=catalog_root.id AND ordinary_native_advance.is_del=0)',
+            $enabled ? [] : [$self]);
+    } catch (PDOException $error) {
+        throw new RuntimeException('CATALOG_UNAVAILABLE');
+    }
+    if (!is_string($count) && !is_int($count)) throw new RuntimeException('CATALOG_UNAVAILABLE');
 }
 
 if (defined('MARKETPLACE_PRE_UP_LIBRARY')) return;
@@ -37,7 +92,8 @@ $temporary = null;
 try {
     if (PHP_SAPI !== 'cli' || posix_geteuid() !== 33) throw new RuntimeException('RELEASE_IDENTITY_INVALID');
     require '/var/www/vendor/autoload.php';
-    $allowed = ['APP_ENV', 'PHP_MARKETPLACE_PAYMENT_TEST_ENABLED', 'MARKETPLACE_PAYMENT_TEST_ENABLED'];
+    $allowed = ['APP_ENV', 'PHP_MARKETPLACE_PAYMENT_TEST_ENABLED', 'MARKETPLACE_PAYMENT_TEST_ENABLED',
+        'PHP_MARKETPLACE_ENABLED', 'PHP_MARKETPLACE_SELF_OPERATED_MER_ID'];
     foreach (['TYPE', 'DRIVER', 'HOSTNAME', 'DATABASE', 'USERNAME', 'PASSWORD', 'HOSTPORT', 'CHARSET', 'PREFIX', 'DEBUG'] as $field) {
         $allowed[] = 'DATABASE_' . $field;
         $allowed[] = 'PHP_DATABASE_' . $field;
@@ -64,13 +120,14 @@ try {
     $configHash = hash_file('sha256', $configPath);
     if (!is_string($configHash)) throw new RuntimeException('SCHEMA_UNAVAILABLE');
     // Before any database connection; the final hash comparison below covers this read too.
-    marketplace_pre_up_require_production($configPath);
+    $env = marketplace_pre_up_require_production($configPath);
     [$pdo, $prefix] = \crmeb\services\marketplace\SchemaVersionRuntime::standalone('/var/www');
     if (!$pdo instanceof PDO || $pdo->inTransaction()) throw new RuntimeException('SCHEMA_UNAVAILABLE');
     $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     $pdo->exec('SET TRANSACTION READ ONLY');
     $pdo->beginTransaction();
     $schema = \crmeb\services\marketplace\SchemaVersionGate::assertCompatible($pdo, $prefix, $manifest);
+    marketplace_pre_up_require_catalog($pdo, $prefix, $env);
     $database = $pdo->query('SELECT DATABASE()')->fetchColumn();
     if (!is_string($database) || preg_match('/\A[A-Za-z0-9_]{1,64}\z/D', $database) !== 1) {
         throw new RuntimeException('SCHEMA_INCOMPATIBLE');
@@ -93,7 +150,7 @@ try {
     if ($pdo instanceof PDO && $pdo->inTransaction()) { try { $pdo->rollBack(); } catch (Throwable $ignored) {} }
     $reason = $error->getMessage();
     if (!in_array($reason, ['SCHEMA_UNAVAILABLE', 'SCHEMA_INCOMPATIBLE', 'RELEASE_IDENTITY_INVALID',
-        'PRODUCTION_ENVIRONMENT_REQUIRED'], true)) {
+        'PRODUCTION_ENVIRONMENT_REQUIRED', 'CATALOG_UNAVAILABLE'], true)) {
         $reason = 'SCHEMA_UNAVAILABLE';
     }
     fwrite(STDERR, $reason . "\n");

@@ -23,11 +23,13 @@ IMAGE_ID = re.compile(r'sha256:[0-9a-f]{64}\Z')
 CONTAINER_ID = re.compile(r'[0-9a-f]{64}\Z')
 SAFE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*\Z')
 FAILURES = {'SCHEMA_UNAVAILABLE', 'SCHEMA_INCOMPATIBLE', 'RELEASE_IDENTITY_INVALID', 'RUNTIME_NOT_READY',
-            'PRODUCTION_ENVIRONMENT_REQUIRED'}
+            'PRODUCTION_ENVIRONMENT_REQUIRED', 'CATALOG_UNAVAILABLE'}
 DB_FIELDS = ('TYPE', 'DRIVER', 'HOSTNAME', 'DATABASE', 'USERNAME', 'PASSWORD', 'HOSTPORT', 'CHARSET', 'PREFIX', 'DEBUG')
 # Process-level test-payment switches: Think Env reads the PHP_ form, $_ENV the bare form.
 PAYMENT_TEST_KEYS = ('PHP_MARKETPLACE_PAYMENT_TEST_ENABLED', 'MARKETPLACE_PAYMENT_TEST_ENABLED')
-ENV_KEYS = ({'APP_ENV', *PAYMENT_TEST_KEYS}
+# Process-level catalog settings the checker reads with think\Env, as PublicCatalogQuery does.
+CATALOG_KEYS = ('PHP_MARKETPLACE_ENABLED', 'PHP_MARKETPLACE_SELF_OPERATED_MER_ID')
+ENV_KEYS = ({'APP_ENV', *PAYMENT_TEST_KEYS, *CATALOG_KEYS}
             | {prefix + field for prefix in ('DATABASE_', 'PHP_DATABASE_') for field in DB_FIELDS})
 
 

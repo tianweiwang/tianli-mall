@@ -89,6 +89,14 @@ try:
     expect(merged == {'APP_ENV': 'production', 'PHP_MARKETPLACE_PAYMENT_TEST_ENABLED': 'true',
                       'MARKETPLACE_PAYMENT_TEST_ENABLED': 'false'}, 'PAYMENT_SWITCHES_FORWARDED')
 
+    # The checker's catalog readiness reason survives, and the catalog keys it reads reach it.
+    expect('CATALOG_UNAVAILABLE' in deploy.FAILURES, 'CATALOG_REASON_IS_A_KNOWN_FAILURE')
+    expect(deploy.Rejected('CATALOG_UNAVAILABLE').reason == 'CATALOG_UNAVAILABLE', 'CATALOG_REASON_KEPT')
+    catalog = deploy.effective_environment(
+        image('PHP_MARKETPLACE_SELF_OPERATED_MER_ID=7', 'PHP_MARKETPLACE_ENABLED=true'),
+        {'PHP_MARKETPLACE_ENABLED': None, 'MARKETPLACE_SELF_OPERATED_MER_ID': '9'})
+    expect(catalog == {'PHP_MARKETPLACE_SELF_OPERATED_MER_ID': '7'}, 'CATALOG_KEYS_FORWARDED')
+
     # Positive controls: the shipped release Compose result, with and without an explicit false switch.
     expect(rejected({'APP_ENV': 'production'}) is None, 'PRODUCTION_ACCEPTED')
     expect(rejected({'APP_ENV': 'production', 'PHP_MARKETPLACE_PAYMENT_TEST_ENABLED': 'false',
