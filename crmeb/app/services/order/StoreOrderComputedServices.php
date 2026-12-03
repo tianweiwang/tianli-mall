@@ -510,6 +510,8 @@ class StoreOrderComputedServices extends BaseServices
                         }
                         $postageArr[$i]['sum'] = $Postage;
                         $storePostage_arr[] = $Postage;
+                        // Marketplace weights read each plan's own lines; the legacy path keeps CRMEB's shared slot.
+                        if ($marketplace) $i++;
                     }
                 }
                 if (count($storePostage_arr)) {
