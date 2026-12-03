@@ -19,6 +19,7 @@ use think\facade\Db;
 final class MarketplaceCombinedCheckoutServices
 {
     private const QUOTE_TTL = 540;
+    private const MAX_TABLE_NAME = 64;
 
     public function __construct(
         private StoreOrderServices $orders,
@@ -36,11 +37,13 @@ final class MarketplaceCombinedCheckoutServices
             && MarketplaceTradePolicy::v1CreateEnabled();
     }
 
-    /** Any prefix whose longest combined-checkout table name still fits MySQL's 64 characters. */
+    /**
+     * Characters only. These optional tables never cap the prefix: the ordinary order tables check their own
+     * names (MarketplaceOrderDao), and a combined table whose name cannot exist is simply not installed.
+     */
     public static function validPrefix(mixed $prefix): bool
     {
-        return is_string($prefix) && preg_match('/\A[A-Za-z0-9_]*\z/D', $prefix) === 1
-            && strlen($prefix . 'marketplace_combined_checkout_order') <= 64;
+        return is_string($prefix) && preg_match('/\A[A-Za-z0-9_]*\z/D', $prefix) === 1;
     }
 
     /**
@@ -61,6 +64,8 @@ final class MarketplaceCombinedCheckoutServices
     /** MySQL reports 1146 only to an account entitled to know; a privilege error (1142) hides whether it exists. */
     private static function tableReadable(PDO $pdo, string $table): bool
     {
+        // MySQL cannot create a table under a longer name, so there is nothing to ask.
+        if (strlen($table) > self::MAX_TABLE_NAME) return false;
         try {
             $statement = $pdo->query('SELECT 1 FROM `' . $table . '` LIMIT 0');
             if ($statement instanceof \PDOStatement) {

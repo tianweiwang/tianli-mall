@@ -3,8 +3,9 @@ declare(strict_types=1);
 
 /**
  * Whether the combined-checkout tables exist decides if a V1 root may be cancelled or paid on its own.
- * 1. Any prefix whose full table names fit MySQL's 64 characters works; a 25-character prefix must not
- *    block ordinary V1 cancellation and expiry.
+ * 1. The optional combined-checkout tables never cap the prefix: each table is judged on its own name.
+ *    A name over MySQL's 64 characters cannot exist, so a 25-, 30- or 40-character prefix must not block
+ *    ordinary V1 cancellation, expiry and payment; a header table without its member table is still broken.
  * 2. "Absent" is only what MySQL tells an entitled account (1146). An account that cannot see the tables
  *    (1142, or no rows in information_schema) does not know the root is standalone, so single-shop
  *    cancellation and payment fail closed instead of splitting a saved checkout.
@@ -193,7 +194,7 @@ try {
     $candidate = ['order_id'=>41, 'uid'=>7, 'mer_id'=>3, 'order_no'=>'cp-prefix-41'];
     $present = static fn (string $prefix) => MarketplaceCombinedCheckoutServices::tablesPresent($pdo, $prefix);
 
-    // 1. Prefix length is bounded by MySQL's 64-character table names, not by a fixed 24.
+    // 1. Every prefix whose combined tables can be named works the same as the default one.
     $longest = 64 - strlen(M4PV_MEMBERS);
     foreach (['eb_', str_repeat('p', 24) . '_', str_repeat('q', $longest - 1) . '_'] as $prefix) {
         $label = 'PREFIX_' . strlen($prefix);
@@ -215,8 +216,52 @@ try {
             && $cancellation->containsOrder($pdo, $candidate) === true
             && $payments->isCombinedCheckoutOrder($pdo, 41) === true, $label . '_MEMBERSHIP_STILL_READ');
     }
-    // One character more and the member table name would exceed 64: refused before any query.
-    foreach ([str_repeat('r', $longest) . '_', 'eb-', "eb_\n"] as $prefix) {
+    // Longer prefixes: a table name over 64 characters cannot exist, so it is absent without a query. The
+    // ordinary order tables still fit (MarketplaceOrderDao checks each of its own), so V1 must keep working.
+    foreach ([str_repeat('r', $longest) . '_', str_repeat('s', 39) . '_'] as $prefix) {
+        $label = 'LONG_PREFIX_' . strlen($prefix);
+        $memberQueried = static function () use ($pdo, $prefix): bool {
+            foreach ($pdo->sql as $sql) {
+                if (str_contains($sql, $prefix . M4PV_MEMBERS)) return true;
+            }
+            return false;
+        };
+        $usePrefix($prefix);
+        $pdo->reset($prefix, 'absent', 'absent');
+        m4pv_expect(m4pv_call(static fn () => $present($prefix), $result) === 'RETURNED' && $result === false
+            && !$memberQueried(), $label . '_ABSENT_TABLES_ARE_NO_CHECKOUT');
+        $pdo->reset($prefix, 'absent', 'absent');
+        m4pv_expect(m4pv_call(static fn () => $cancellation->containsOrder($pdo, $candidate), $result) === 'RETURNED'
+            && $result === false && !$pdo->readMembership(), $label . '_V1_CANCEL_NOT_BLOCKED');
+        $pdo->reset($prefix, 'absent', 'absent');
+        m4pv_expect(m4pv_call(static fn () => $cancellation->cancelExpiredMember($pdo, $candidate), $result) === 'RETURNED'
+            && $result === null, $label . '_V1_EXPIRY_NOT_BLOCKED');
+        $pdo->reset($prefix, 'absent', 'absent');
+        m4pv_expect(m4pv_call(static fn () => $payments->isCombinedCheckoutOrder($pdo, 41), $result) === 'RETURNED'
+            && $result === false && !$pdo->readMembership(), $label . '_V1_PAYMENT_STANDALONE');
+    }
+    // A 40-character prefix cannot name either table: nothing to ask MySQL.
+    $prefix = str_repeat('s', 39) . '_';
+    $usePrefix($prefix);
+    $pdo->reset($prefix, 'absent', 'absent');
+    m4pv_expect(m4pv_call(static fn () => $present($prefix), $result) === 'RETURNED' && $result === false
+        && $pdo->sql === [], 'LONG_PREFIX_40_NO_QUERY');
+    // A 30-character prefix still names the header table: a header without members is half a schema.
+    $prefix = str_repeat('r', $longest) . '_';
+    $usePrefix($prefix);
+    foreach (['present', 'denied'] as $checkout) {
+        $label = 'LONG_PREFIX_30_' . strtoupper($checkout) . '_HEADER';
+        $pdo->reset($prefix, $checkout, 'absent');
+        m4pv_expect(m4pv_call(static fn () => $present($prefix)) === 'AuthUnavailableException', $label . '_FAILS_CLOSED');
+        $pdo->reset($prefix, $checkout, 'absent');
+        m4pv_expect(m4pv_call(static fn () => $cancellation->containsOrder($pdo, $candidate)) === 'AuthUnavailableException'
+            && !$pdo->readMembership(), $label . '_SINGLE_SHOP_CANCEL_REFUSED');
+        $pdo->reset($prefix, $checkout, 'absent');
+        m4pv_expect(m4pv_call(static fn () => $payments->isCombinedCheckoutOrder($pdo, 41)) === 'AuthUnavailableException',
+            $label . '_SINGLE_SHOP_PAYMENT_REFUSED');
+    }
+    // Characters that cannot appear in a quoted name are refused before any query.
+    foreach (['eb-', "eb_\n", 'eb`', 'eb_.x'] as $prefix) {
         $usePrefix($prefix);
         $pdo->reset($prefix, 'absent', 'absent');
         m4pv_expect(m4pv_call(static fn () => $present($prefix)) === 'AuthUnavailableException'
