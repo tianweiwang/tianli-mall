@@ -23,7 +23,7 @@ IMAGE_ID = re.compile(r'sha256:[0-9a-f]{64}\Z')
 CONTAINER_ID = re.compile(r'[0-9a-f]{64}\Z')
 SAFE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*\Z')
 FAILURES = {'SCHEMA_UNAVAILABLE', 'SCHEMA_INCOMPATIBLE', 'RELEASE_IDENTITY_INVALID', 'RUNTIME_NOT_READY',
-            'PRODUCTION_ENVIRONMENT_REQUIRED', 'CATALOG_UNAVAILABLE'}
+            'PRODUCTION_ENVIRONMENT_REQUIRED', 'CATALOG_UNAVAILABLE', 'COMBINED_TABLES_UNAVAILABLE'}
 DB_FIELDS = ('TYPE', 'DRIVER', 'HOSTNAME', 'DATABASE', 'USERNAME', 'PASSWORD', 'HOSTPORT', 'CHARSET', 'PREFIX', 'DEBUG')
 # Process-level test-payment switches: Think Env reads the PHP_ form, $_ENV the bare form.
 PAYMENT_TEST_KEYS = ('PHP_MARKETPLACE_PAYMENT_TEST_ENABLED', 'MARKETPLACE_PAYMENT_TEST_ENABLED')
@@ -289,7 +289,8 @@ def checked_result(raw):
     for key in ('database', 'prefix'):
         require(isinstance(result[key], str) and re.fullmatch(r'[A-Za-z0-9_]{0,64}', result[key]) is not None)
     require(isinstance(result['config_sha256'], str) and re.fullmatch(r'[0-9a-f]{64}', result['config_sha256']) is not None)
-    require(isinstance(result['source_sha256'], dict) and set(result['source_sha256']) == {'SchemaVersionGate', 'SchemaVersionRuntime', 'RefundSchemaReadiness'}
+    require(isinstance(result['source_sha256'], dict) and set(result['source_sha256']) == {
+                'SchemaVersionGate', 'SchemaVersionRuntime', 'RefundSchemaReadiness', 'MarketplaceCombinedCheckoutServices'}
             and all(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value) for value in result['source_sha256'].values()))
     return result
 

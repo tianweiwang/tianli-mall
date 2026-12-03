@@ -116,6 +116,21 @@ function marketplace_pre_up_scope_environment(string|false $presentJson): void
     }
 }
 
+/**
+ * V1 cancellation, expiry and payment all ask MarketplaceCombinedCheckoutServices::tablesPresent(). If the business
+ * account cannot tell whether the combined-checkout tables exist (table-level grants answer 1142) or finds only one
+ * of them, every one of those calls fails and saved orders never release their stock. Run the application's own
+ * probe with the same account before traffic switches: both tables or neither passes, anything else stops here.
+ */
+function marketplace_pre_up_require_combined_tables(PDO $pdo, string $prefix): void
+{
+    try {
+        \app\services\marketplace\order\MarketplaceCombinedCheckoutServices::tablesPresent($pdo, $prefix);
+    } catch (\crmeb\exceptions\AuthUnavailableException $error) {
+        throw new RuntimeException('COMBINED_TABLES_UNAVAILABLE');
+    }
+}
+
 if (defined('MARKETPLACE_PRE_UP_LIBRARY')) return;
 
 set_error_handler(static function (int $severity): bool { throw new RuntimeException('SCHEMA_UNAVAILABLE'); });
@@ -148,6 +163,7 @@ try {
     $pdo->beginTransaction();
     $schema = \crmeb\services\marketplace\SchemaVersionGate::assertCompatible($pdo, $prefix, $manifest);
     marketplace_pre_up_require_catalog($pdo, $prefix, $env);
+    marketplace_pre_up_require_combined_tables($pdo, $prefix);
     $database = $pdo->query('SELECT DATABASE()')->fetchColumn();
     if (!is_string($database) || preg_match('/\A[A-Za-z0-9_]{1,64}\z/D', $database) !== 1) {
         throw new RuntimeException('SCHEMA_INCOMPATIBLE');
@@ -156,11 +172,15 @@ try {
     clearstatcache(true, $configPath);
     if (hash_file('sha256', $configPath) !== $configHash) throw new RuntimeException('RELEASE_IDENTITY_INVALID');
     $hashes = [];
-    foreach (['SchemaVersionGate', 'SchemaVersionRuntime', 'RefundSchemaReadiness'] as $name) {
-        $path = (new ReflectionClass('crmeb\\services\\marketplace\\' . $name))->getFileName();
-        if ($path !== '/var/www/crmeb/services/marketplace/' . $name . '.php') {
-            throw new RuntimeException('RELEASE_IDENTITY_INVALID');
-        }
+    foreach ([
+        'SchemaVersionGate' => ['crmeb\\services\\marketplace\\SchemaVersionGate', '/var/www/crmeb/services/marketplace/SchemaVersionGate.php'],
+        'SchemaVersionRuntime' => ['crmeb\\services\\marketplace\\SchemaVersionRuntime', '/var/www/crmeb/services/marketplace/SchemaVersionRuntime.php'],
+        'RefundSchemaReadiness' => ['crmeb\\services\\marketplace\\RefundSchemaReadiness', '/var/www/crmeb/services/marketplace/RefundSchemaReadiness.php'],
+        'MarketplaceCombinedCheckoutServices' => ['app\\services\\marketplace\\order\\MarketplaceCombinedCheckoutServices',
+            '/var/www/app/services/marketplace/order/MarketplaceCombinedCheckoutServices.php'],
+    ] as $name => [$class, $expected]) {
+        $path = (new ReflectionClass($class))->getFileName();
+        if ($path !== $expected) throw new RuntimeException('RELEASE_IDENTITY_INVALID');
         $hashes[$name] = hash_file('sha256', $path);
     }
     echo json_encode(['status' => 'COMPATIBLE', 'manifest' => $manifest, 'schema' => $schema,
@@ -170,7 +190,7 @@ try {
     if ($pdo instanceof PDO && $pdo->inTransaction()) { try { $pdo->rollBack(); } catch (Throwable $ignored) {} }
     $reason = $error->getMessage();
     if (!in_array($reason, ['SCHEMA_UNAVAILABLE', 'SCHEMA_INCOMPATIBLE', 'RELEASE_IDENTITY_INVALID',
-        'PRODUCTION_ENVIRONMENT_REQUIRED', 'CATALOG_UNAVAILABLE'], true)) {
+        'PRODUCTION_ENVIRONMENT_REQUIRED', 'CATALOG_UNAVAILABLE', 'COMBINED_TABLES_UNAVAILABLE'], true)) {
         $reason = 'SCHEMA_UNAVAILABLE';
     }
     fwrite(STDERR, $reason . "\n");

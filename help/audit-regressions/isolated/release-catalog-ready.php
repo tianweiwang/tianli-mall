@@ -68,6 +68,61 @@ final class RcrPdo extends PDO
     }
 }
 
+final class RcrTablesStatement extends PDOStatement
+{
+    public function closeCursor(): bool { return true; }
+}
+
+/** The combined-checkout tables as the business account sees each: 'present', 'absent' (1146) or 'denied' (1142). */
+final class RcrTablesPdo extends PDO
+{
+    public array $state = [];
+    public array $sql = [];
+    public ?int $otherError = null;
+    public int $errmode = PDO::ERRMODE_EXCEPTION;
+    private ?array $lastError = null;
+
+    public function __construct(string $checkout = 'present', string $members = 'present', string $prefix = 'eb_')
+    {
+        $this->state = [$prefix . 'marketplace_combined_checkout' => $checkout,
+            $prefix . 'marketplace_combined_checkout_order' => $members];
+    }
+    public function errorInfo(): array { return $this->lastError ?? ['00000', null, null]; }
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
+    {
+        $this->sql[] = $query;
+        foreach ($this->state as $table => $state) {
+            if (!str_contains($query, '`' . $table . '`')) continue;
+            if ($state === 'present' && $this->otherError === null) {
+                return (new ReflectionClass(RcrTablesStatement::class))->newInstanceWithoutConstructor();
+            }
+            [$code, $sqlState] = match (true) {
+                $state === 'absent' => [1146, '42S02'],
+                $state === 'denied' => [1142, '42000'],
+                default => [$this->otherError, 'HY000'],
+            };
+            $this->lastError = [$sqlState, $code, 'stub'];
+            if ($this->errmode !== PDO::ERRMODE_EXCEPTION) return false;
+            $error = new PDOException('stub ' . $code);
+            $error->errorInfo = $this->lastError;
+            throw $error;
+        }
+        throw new LogicException('UNEXPECTED_SQL');
+    }
+    public function prepare(string $query, array $options = []): PDOStatement|false { throw new LogicException('UNEXPECTED_PREPARE'); }
+}
+
+/** @return string|null the rejection reason, or null when accepted */
+function rcr_tables(RcrTablesPdo $pdo, string $prefix = 'eb_'): ?string
+{
+    try {
+        marketplace_pre_up_require_combined_tables($pdo, $prefix);
+        return null;
+    } catch (RuntimeException $error) {
+        return $error->getMessage();
+    }
+}
+
 /** @return string|null the rejection reason, or null when accepted */
 function rcr_check(RcrPdo $pdo, string $dotenv, array $process = [], string $prefix = 'eb_'): ?string
 {
@@ -213,6 +268,36 @@ try {
     $roots = (new ReflectionClassConstant(\app\services\marketplace\publiccatalog\PublicCatalogQuery::class, 'OWNED_ROOTS'))->getValue();
     rcr_expect($roots === MARKETPLACE_PRE_UP_OWNED_ROOTS, 'OWNED_ROOTS_MATCH_APPLICATION');
 
+    // V1 cancellation, expiry and payment ask MarketplaceCombinedCheckoutServices::tablesPresent() on every call.
+    // The business account must get a clear answer before traffic switches: both tables readable, or both
+    // reported absent (1146). Table-level grants that hide them (1142), half a set or any other error would
+    // leave saved V1 orders unable to release stock, so the release stops.
+    rcr_expect(function_exists('marketplace_pre_up_require_combined_tables'), 'LIBRARY_MODE_DEFINES_TABLE_CHECK');
+    $tables = 'COMBINED_TABLES_UNAVAILABLE';
+    $pdo = new RcrTablesPdo('present', 'present');
+    rcr_expect(rcr_tables($pdo) === null, 'TABLES_PRESENT_ACCEPTED');
+    rcr_expect($pdo->sql === ['SELECT 1 FROM `eb_marketplace_combined_checkout` LIMIT 0',
+        'SELECT 1 FROM `eb_marketplace_combined_checkout_order` LIMIT 0'], 'TABLES_PROBED_BY_NAME');
+    rcr_expect(rcr_tables(new RcrTablesPdo('absent', 'absent')) === null, 'TABLES_ABSENT_ACCEPTED');
+    foreach ([['denied', 'denied'], ['present', 'absent'], ['absent', 'present'], ['present', 'denied'],
+        ['denied', 'present'], ['absent', 'denied'], ['denied', 'absent']] as [$checkout, $members]) {
+        rcr_expect(rcr_tables(new RcrTablesPdo($checkout, $members)) === $tables, "TABLES_REJECTED:$checkout+$members");
+    }
+    $pdo = new RcrTablesPdo('denied', 'denied');
+    $pdo->errmode = PDO::ERRMODE_SILENT;
+    rcr_expect(rcr_tables($pdo) === $tables, 'TABLES_DENIED_SILENT_MODE_REJECTED');
+    $pdo = new RcrTablesPdo('absent', 'absent');
+    $pdo->errmode = PDO::ERRMODE_SILENT;
+    rcr_expect(rcr_tables($pdo) === null, 'TABLES_ABSENT_SILENT_MODE_ACCEPTED');
+    $pdo = new RcrTablesPdo('present', 'present');
+    $pdo->otherError = 2006;
+    rcr_expect(rcr_tables($pdo) === $tables, 'TABLES_OTHER_ERROR_REJECTED');
+    rcr_expect(rcr_tables(new RcrTablesPdo(), 'eb`;') === $tables, 'TABLES_UNSAFE_PREFIX_REJECTED');
+    // A prefix long enough that neither name can exist is ordinary V1 only; it never blocks the release.
+    $long = str_repeat('p', 40);
+    $pdo = new RcrTablesPdo('present', 'present', $long);
+    rcr_expect(rcr_tables($pdo, $long) === null && $pdo->sql === [], 'TABLES_UNNAMEABLE_ACCEPTED_WITHOUT_SQL');
+
     // The check runs inside the read-only schema transaction, before the database name readback.
     $source = file_get_contents($root . '/help/docker/marketplace-pre-up.php');
     $gate = strpos($source, 'SchemaVersionGate::assertCompatible($pdo, $prefix, $manifest)');
@@ -220,6 +305,14 @@ try {
     $rollback = strpos($source, '$pdo->rollBack();', (int)$call);
     rcr_expect($gate !== false && $call !== false && $gate < $call && $rollback !== false, 'MAIN_RUNS_CHECK_IN_TRANSACTION');
     rcr_expect(str_contains($source, "'CATALOG_UNAVAILABLE'"), 'MAIN_REPORTS_REASON');
+    $tableCall = strpos($source, 'marketplace_pre_up_require_combined_tables($pdo, $prefix);');
+    $tableRollback = strpos($source, '$pdo->rollBack();', (int)$tableCall);
+    rcr_expect($tableCall !== false && $gate < $tableCall && $tableRollback !== false, 'MAIN_RUNS_TABLE_CHECK_IN_TRANSACTION');
+    rcr_expect(str_contains($source, "'COMBINED_TABLES_UNAVAILABLE'"), 'MAIN_REPORTS_TABLE_REASON');
+    // The application's own probe, not a copy that can drift; its source is part of the checker receipt.
+    rcr_expect(str_contains($source, 'MarketplaceCombinedCheckoutServices::tablesPresent($pdo, $prefix)'), 'TABLE_CHECK_USES_APPLICATION_PROBE');
+    rcr_expect(str_contains($source, "'/var/www/app/services/marketplace/order/MarketplaceCombinedCheckoutServices.php'"),
+        'RECEIPT_HASHES_APPLICATION_PROBE');
     rcr_expect(str_contains($source, "marketplace_pre_up_scope_environment(getenv('MARKETPLACE_PRE_UP_ENV_KEYS'));"),
         'MAIN_SCOPES_ENVIRONMENT');
 

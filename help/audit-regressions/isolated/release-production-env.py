@@ -163,6 +163,25 @@ try:
     # The checker's catalog readiness reason survives, and the catalog keys it reads reach it.
     expect('CATALOG_UNAVAILABLE' in deploy.FAILURES, 'CATALOG_REASON_IS_A_KNOWN_FAILURE')
     expect(deploy.Rejected('CATALOG_UNAVAILABLE').reason == 'CATALOG_UNAVAILABLE', 'CATALOG_REASON_KEPT')
+    # The checker's combined-checkout table probe reports its own reason.
+    expect('COMBINED_TABLES_UNAVAILABLE' in deploy.FAILURES, 'TABLES_REASON_IS_A_KNOWN_FAILURE')
+    expect(deploy.Rejected('COMBINED_TABLES_UNAVAILABLE').reason == 'COMBINED_TABLES_UNAVAILABLE', 'TABLES_REASON_KEPT')
+    # The receipt hashes every class the checker executes, the application's table probe included.
+    hashed = {'SchemaVersionGate': 'a' * 64, 'SchemaVersionRuntime': 'b' * 64, 'RefundSchemaReadiness': 'c' * 64,
+              'MarketplaceCombinedCheckoutServices': 'd' * 64}
+    checker_result = {'status': 'COMPATIBLE',
+                      'manifest': {'product': 'generic-multi-merchant', 'app_version': '1', 'schema_min': 1, 'schema_max': 1},
+                      'schema': {'id': 1, 'schema_version': 1, 'min_app_version': '1', 'updated_at': 1},
+                      'database': 'shop', 'prefix': 'eb_', 'config_sha256': 'e' * 64, 'source_sha256': hashed}
+    expect(deploy.checked_result(json.dumps(checker_result).encode())['source_sha256'] == hashed, 'RECEIPT_ACCEPTS_PROBE_HASH')
+    without_probe = dict(checker_result, source_sha256={key: value for key, value in hashed.items()
+                                                        if key != 'MarketplaceCombinedCheckoutServices'})
+    try:
+        deploy.checked_result(json.dumps(without_probe).encode())
+        missing_probe = None
+    except deploy.Rejected as error:
+        missing_probe = error.reason
+    expect(missing_probe == 'RELEASE_IDENTITY_INVALID', 'RECEIPT_REQUIRES_PROBE_HASH')
     # think\Env reads the bare form from $_ENV before the PHP_ form, so both forms reach the checker.
     catalog = deploy.effective_environment(
         image('PHP_MARKETPLACE_SELF_OPERATED_MER_ID=7', 'PHP_MARKETPLACE_ENABLED=true', 'MARKETPLACE_ENABLED=false'),
