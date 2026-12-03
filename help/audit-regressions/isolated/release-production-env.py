@@ -12,11 +12,13 @@ MARKETPLACE_* / DATABASE_* values the checker read would never reach the applica
 console commands would lose $_GET / $_SERVER.
 """
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
 from pathlib import Path
 import sys
+import tarfile
 import tempfile
 import uuid
 
@@ -160,10 +162,11 @@ def outputs(**changes):
 
 
 class FakeDocker:
-    """create / start --attach / container inspect / rm for the offline probes; anything else fails."""
+    """create / start --attach / cp / container inspect / rm for the offline probes; anything else fails."""
 
-    def __init__(self, texts):
+    def __init__(self, texts, files=None):
         self.texts, self.created, self.started, self.removed = texts, {}, [], []
+        self.files, self.copied = files or {}, []
 
     def __call__(self, argv, **_):
         if argv[1] == 'create':
@@ -174,6 +177,11 @@ class FakeDocker:
         if argv[1:3] == ['start', '--attach'] and len(argv) == 4:
             self.started.append(argv[3])
             return self.texts[self.created[argv[3]][0][-1]].encode()
+        if argv[1] == 'cp' and len(argv) == 4 and argv[3] == '-':
+            container, path = argv[2].split(':', 1)
+            assert container in self.created and container not in self.removed
+            self.copied.append(path)
+            return self.files[path]
         if argv[1:3] == ['container', 'inspect']:
             create, ownership = self.created[argv[3]]
             return json.dumps([{'Id': argv[3], 'Image': create[create.index('--entrypoint') + 2],
@@ -200,7 +208,34 @@ def probe(texts):
     return None, fake
 
 
-def run_main(service_environment, image_environment=(), texts=None):
+def tar_of(name, body=b'', link=None, extra=()):
+    """The archive `docker cp <container>:<path> -` streams: one member named after the file."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode='w') as tar:
+        for member_name in (name, *extra):
+            member = tarfile.TarInfo(member_name)
+            if link is not None:
+                member.type, member.linkname = tarfile.SYMTYPE, link
+                tar.addfile(member)
+            else:
+                member.size = len(body)
+                tar.addfile(member, io.BytesIO(body))
+    return buffer.getvalue()
+
+
+def extract(fake, call):
+    """Run one extraction against fake Docker; return (value, reason)."""
+    original = deploy.invoke
+    deploy.invoke = fake
+    try:
+        return call(), None
+    except deploy.Rejected as error:
+        return None, error.reason
+    finally:
+        deploy.invoke = original
+
+
+def run_main(service_environment, image_environment=(), texts=None, candidate_hash='d' * 64, apply=False):
     """Drive main() with every Docker touchpoint replaced; record whether the checker would start."""
     calls = []
     fake = FakeDocker(outputs() if texts is None else texts)
@@ -214,8 +249,12 @@ def run_main(service_environment, image_environment=(), texts=None):
         'read_compose': lambda args: compose,
         'target_inputs': lambda args, value: ('type=volume', ['n' * 64], dict(service_environment)),
         'manifest_from_image': lambda docker, image_id: calls.append('manifest') or b'{}',
+        'candidate_source_hashes': lambda docker, image_id: calls.append('sources') or {
+            'MarketplaceCombinedCheckoutServices': candidate_hash},
         'check_target': lambda args, manifest, inputs, environment: calls.append(('check', environment)) or {
-            'status': 'COMPATIBLE'},
+            'status': 'COMPATIBLE', 'source_sha256': {'SchemaVersionGate': 'a' * 64, 'SchemaVersionRuntime': 'b' * 64,
+                                                      'RefundSchemaReadiness': 'c' * 64,
+                                                      'MarketplaceCombinedCheckoutServices': 'd' * 64}},
     }
     original = {name: getattr(deploy, name) for name in replaced}
     with tempfile.TemporaryDirectory() as folder:
@@ -231,7 +270,7 @@ def run_main(service_environment, image_environment=(), texts=None):
             for name, value in replaced.items():
                 setattr(deploy, name, value)
             sys.argv = ['deploy-marketplace.py', '--compose-file', str(compose_file), '--env-file', str(env_file),
-                        '--checker-image', checker, '--docker', 'docker-not-invoked']
+                        '--checker-image', checker, '--docker', 'docker-not-invoked'] + (['--apply'] if apply else [])
             with contextlib.redirect_stdout(output):
                 code = deploy.main()
         finally:
@@ -275,6 +314,40 @@ try:
     except deploy.Rejected as error:
         missing_probe = error.reason
     expect(missing_probe == 'RELEASE_IDENTITY_INVALID', 'RECEIPT_REQUIRES_PROBE_HASH')
+    # The checker runs its own copy of the application's table probe, so the candidate image must ship the same
+    # bytes: an older candidate could reject ordinary orders the checker's newer probe accepts.
+    service_path = '/var/www/app/services/marketplace/order/MarketplaceCombinedCheckoutServices.php'
+    expect(deploy.CANDIDATE_SOURCES == {'MarketplaceCombinedCheckoutServices': service_path}
+           and service_path in (ROOT / 'help/docker/marketplace-pre-up.php').read_text(encoding='utf-8'),
+           'SOURCE_PATH_MATCHES_CHECKER')
+    service_body = (ROOT / 'crmeb/app/services/marketplace/order/MarketplaceCombinedCheckoutServices.php').read_bytes()
+    candidate = 'sha256:' + 'a' * 64
+    fake = FakeDocker({}, {service_path: tar_of('MarketplaceCombinedCheckoutServices.php', service_body)})
+    found, failed = extract(fake, lambda: deploy.candidate_source_hashes('docker-fake', candidate))
+    expect(failed is None and found == {'MarketplaceCombinedCheckoutServices': hashlib.sha256(service_body).hexdigest()},
+           'SOURCE_HASHED_FROM_CANDIDATE')
+    created = [argv for argv, _ in fake.created.values()]
+    expect(len(created) == 1 and created[0][-1] == candidate and '--network=none' in created[0]
+           and '--pull=never' in created[0] and fake.copied == [service_path], 'SOURCE_READ_FROM_STOPPED_CANDIDATE')
+    expect(sorted(fake.removed) == sorted(fake.created), 'SOURCE_HELPER_REMOVED')
+    manifest_path = '/var/www/marketplace-release.json'
+    fake = FakeDocker({}, {manifest_path: tar_of('marketplace-release.json', b'{"product":"x"}')})
+    found, failed = extract(fake, lambda: deploy.manifest_from_image('docker-fake', candidate))
+    expect(failed is None and found == b'{"product":"x"}' and fake.copied == [manifest_path]
+           and sorted(fake.removed) == sorted(fake.created), 'MANIFEST_READ_FROM_CANDIDATE')
+    fake = FakeDocker({}, {manifest_path: tar_of('marketplace-release.json', b'x' * 4097)})
+    found, failed = extract(fake, lambda: deploy.manifest_from_image('docker-fake', candidate))
+    expect(failed == 'RELEASE_IDENTITY_INVALID' and sorted(fake.removed) == sorted(fake.created), 'MANIFEST_SIZE_LIMIT_KEPT')
+    for label, archive in (
+            ('SYMLINK', tar_of('MarketplaceCombinedCheckoutServices.php', link='/private/x.php')),
+            ('RENAMED', tar_of('Other.php', service_body)),
+            ('EXTRA_MEMBER', tar_of('MarketplaceCombinedCheckoutServices.php', service_body, extra=('x.php',))),
+            ('EMPTY', tar_of('MarketplaceCombinedCheckoutServices.php', b'')),
+            ('OVERSIZE', tar_of('MarketplaceCombinedCheckoutServices.php', b'x' * (deploy.SOURCE_MAX_BYTES + 1)))):
+        fake = FakeDocker({}, {service_path: archive})
+        found, failed = extract(fake, lambda: deploy.candidate_source_hashes('docker-fake', candidate))
+        expect(found is None and failed == 'RELEASE_IDENTITY_INVALID', 'SOURCE_REJECTED:' + label)
+        expect(sorted(fake.removed) == sorted(fake.created), 'SOURCE_REJECTED_CLEANS_UP:' + label)
     # think\Env reads the bare form from $_ENV before the PHP_ form, so both forms reach the checker.
     catalog = deploy.effective_environment(
         image('PHP_MARKETPLACE_SELF_OPERATED_MER_ID=7', 'PHP_MARKETPLACE_ENABLED=true', 'MARKETPLACE_ENABLED=false'),
@@ -446,6 +519,14 @@ try:
     expect(code == 0 and receipt.get('status') == 'CHECKED', 'MAIN_PRODUCTION_CHECKED')
     expect(('check', {'APP_ENV': 'production'}) in calls, 'MAIN_PRODUCTION_REACHES_CHECKER')
     expect(len(fake.created) == 3 and calls[0] == 'manifest', 'MAIN_PROBES_BEFORE_MANIFEST')
+    expect(calls[1] == 'sources', 'MAIN_HASHES_CANDIDATE_BEFORE_CHECKER')
+    # A candidate whose table probe differs from the checker's copy is refused before any up.
+    for apply in (False, True):
+        code, receipt, calls, fake = run_main({'APP_ENV': 'production'}, candidate_hash='f' * 64, apply=apply)
+        label = ':APPLY' if apply else ''
+        expect(code == 2 and receipt == {'status': 'REJECTED', 'reason': 'RELEASE_IDENTITY_INVALID',
+                                         'changes_may_have_occurred': False}, 'MAIN_REJECTS_SOURCE_MISMATCH' + label)
+        expect(calls.count(('check', {'APP_ENV': 'production'})) == 1, 'MAIN_SOURCE_MISMATCH_STOPS_AFTER_FIRST_CHECK' + label)
     # The acceptance image's own Env (PHP_INI_DIR is a build-time path PHP itself never reads).
     shipped_env = ('PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'PHPIZE_DEPS=autoconf file g++',
                    'PHP_INI_DIR=/usr/local/etc/php', 'PHP_LDFLAGS=-Wl,-O1 -pie', 'PHP_VERSION=8.2.30')

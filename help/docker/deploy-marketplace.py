@@ -46,6 +46,10 @@ DATA_ROOTS = tuple(PurePosixPath(name) for name in ('/var/www/runtime', '/var/ww
 INI_FORBIDDEN_ROOTS = (CONFIG_ROOT, PurePosixPath('/var/www'), *DATA_ROOTS)
 # Environment keys that make every PHP process load ini files or shared objects from elsewhere.
 LOADER_KEYS = ('PHPRC', 'PHP_INI_SCAN_DIR')
+# The checker runs its own copy of these application files against the target; the candidate must ship the same bytes.
+CANDIDATE_SOURCES = {'MarketplaceCombinedCheckoutServices':
+                     '/var/www/app/services/marketplace/order/MarketplaceCombinedCheckoutServices.php'}
+SOURCE_MAX_BYTES = 256 * 1024
 # `php-fpm -tt` prints its effective configuration as NOTICE lines: "[name]" section heads, "\tkey = value" entries.
 VARIABLES_ORDER = re.compile(r'[EGPCSegpcs]+')
 FPM_NOTICE = re.compile(r'(?:\[[^\]]*\] )?NOTICE: ?(.*)')
@@ -386,30 +390,45 @@ def require_candidate_reads_environment(docker, image_id):
                 reason)
 
 
-def manifest_from_image(docker, image_id):
+def file_from_image(docker, image_id, path, max_size):
+    """Read one regular file from a never-started, offline container of the pinned image."""
     container = None
-    ownership = 'manifest-' + uuid.uuid4().hex
+    ownership = 'read-' + uuid.uuid4().hex
     try:
         raw = invoke([docker, 'create', '--pull=never', '--network=none', '--name', 'marketplace-' + ownership,
                       '--label', 'marketplace.pre-up.owner=' + ownership,
                       '--entrypoint', '/bin/true', image_id], limit=1024)
         container = raw.decode().strip()
         require(CONTAINER_ID.fullmatch(container))
-        archive = invoke([docker, 'cp', container + ':/var/www/marketplace-release.json', '-'], limit=65536)
+        archive = invoke([docker, 'cp', container + ':' + path, '-'], limit=65536 + max_size)
         with tarfile.open(fileobj=io.BytesIO(archive), mode='r:') as tar:
             members = tar.getmembers()
             require(len(members) == 1)
             member = members[0]
-            require(member.name == 'marketplace-release.json' and member.isreg() and not member.linkname
-                    and 1 <= member.size <= 4096)
+            require(member.name == PurePosixPath(path).name and member.isreg() and not member.linkname
+                    and 1 <= member.size <= max_size)
             stream = tar.extractfile(member)
             require(stream is not None)
-            body = stream.read(4097)
+            body = stream.read(max_size + 1)
             require(len(body) == member.size)
             return body
     finally:
         if container is not None and CONTAINER_ID.fullmatch(container):
             cleanup_container(docker, container, image_id, ownership)
+
+
+def manifest_from_image(docker, image_id):
+    return file_from_image(docker, image_id, '/var/www/marketplace-release.json', 4096)
+
+
+def candidate_source_hashes(docker, image_id):
+    return {name: hashlib.sha256(file_from_image(docker, image_id, path, SOURCE_MAX_BYTES)).hexdigest()
+            for name, path in CANDIDATE_SOURCES.items()}
+
+
+def require_checker_runs_candidate_sources(result, candidate):
+    """The checker reports hashes of the files it executed; each must equal the candidate's copy."""
+    require(all(result['source_sha256'].get(name) == value for name, value in candidate.items()))
 
 
 def checked_result(raw):
@@ -594,7 +613,9 @@ def main():
         # The candidate's own FPM / CLI must fill $_ENV as the checker does; probes run offline.
         require_candidate_reads_environment(args.docker, php['Id'])
         manifest = manifest_from_image(args.docker, php['Id'])
+        sources = candidate_source_hashes(args.docker, php['Id'])
         result = check_target(args, manifest, inputs, environment)
+        require_checker_runs_candidate_sources(result, sources)
         mode = 'CHECKED'
         runtime = None
         if args.apply:
