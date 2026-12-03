@@ -2,13 +2,42 @@
 declare(strict_types=1);
 
 // This file runs only in an explicitly trusted checker image, never the candidate.
+
+/**
+ * Release targets must be production with test payment off. APP_ENV is the raw process value the application
+ * compares exactly; the switch is read from the process and from the mounted .env with think\Env's own rules.
+ */
+function marketplace_pre_up_require_production(string $configPath): void
+{
+    if (getenv('APP_ENV') !== 'production') throw new RuntimeException('PRODUCTION_ENVIRONMENT_REQUIRED');
+    foreach (['PHP_MARKETPLACE_PAYMENT_TEST_ENABLED', 'MARKETPLACE_PAYMENT_TEST_ENABLED'] as $key) {
+        $value = getenv($key);
+        if ($value !== false && $value !== 'false') throw new RuntimeException('PRODUCTION_ENVIRONMENT_REQUIRED');
+    }
+    // think\Env::load() silently treats an unparseable file as empty; parse it here so that cannot pass.
+    set_error_handler(static fn (): bool => true);
+    try {
+        $parsed = parse_ini_file($configPath, true, INI_SCANNER_RAW);
+    } finally {
+        restore_error_handler();
+    }
+    if (!is_array($parsed)) throw new RuntimeException('RELEASE_IDENTITY_INVALID');
+    $env = new \think\Env();
+    $env->set($parsed);
+    if ($env->get('marketplace.payment.test_enabled', false) !== false) {
+        throw new RuntimeException('PRODUCTION_ENVIRONMENT_REQUIRED');
+    }
+}
+
+if (defined('MARKETPLACE_PRE_UP_LIBRARY')) return;
+
 set_error_handler(static function (int $severity): bool { throw new RuntimeException('SCHEMA_UNAVAILABLE'); });
 $pdo = null;
 $temporary = null;
 try {
     if (PHP_SAPI !== 'cli' || posix_geteuid() !== 33) throw new RuntimeException('RELEASE_IDENTITY_INVALID');
     require '/var/www/vendor/autoload.php';
-    $allowed = ['APP_ENV'];
+    $allowed = ['APP_ENV', 'PHP_MARKETPLACE_PAYMENT_TEST_ENABLED', 'MARKETPLACE_PAYMENT_TEST_ENABLED'];
     foreach (['TYPE', 'DRIVER', 'HOSTNAME', 'DATABASE', 'USERNAME', 'PASSWORD', 'HOSTPORT', 'CHARSET', 'PREFIX', 'DEBUG'] as $field) {
         $allowed[] = 'DATABASE_' . $field;
         $allowed[] = 'PHP_DATABASE_' . $field;
@@ -34,6 +63,8 @@ try {
         || realpath('/var/www/.env') !== realpath($configPath)) throw new RuntimeException('RELEASE_IDENTITY_INVALID');
     $configHash = hash_file('sha256', $configPath);
     if (!is_string($configHash)) throw new RuntimeException('SCHEMA_UNAVAILABLE');
+    // Before any database connection; the final hash comparison below covers this read too.
+    marketplace_pre_up_require_production($configPath);
     [$pdo, $prefix] = \crmeb\services\marketplace\SchemaVersionRuntime::standalone('/var/www');
     if (!$pdo instanceof PDO || $pdo->inTransaction()) throw new RuntimeException('SCHEMA_UNAVAILABLE');
     $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
@@ -61,7 +92,8 @@ try {
 } catch (Throwable $error) {
     if ($pdo instanceof PDO && $pdo->inTransaction()) { try { $pdo->rollBack(); } catch (Throwable $ignored) {} }
     $reason = $error->getMessage();
-    if (!in_array($reason, ['SCHEMA_UNAVAILABLE', 'SCHEMA_INCOMPATIBLE', 'RELEASE_IDENTITY_INVALID'], true)) {
+    if (!in_array($reason, ['SCHEMA_UNAVAILABLE', 'SCHEMA_INCOMPATIBLE', 'RELEASE_IDENTITY_INVALID',
+        'PRODUCTION_ENVIRONMENT_REQUIRED'], true)) {
         $reason = 'SCHEMA_UNAVAILABLE';
     }
     fwrite(STDERR, $reason . "\n");

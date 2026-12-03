@@ -22,9 +22,13 @@ import uuid
 IMAGE_ID = re.compile(r'sha256:[0-9a-f]{64}\Z')
 CONTAINER_ID = re.compile(r'[0-9a-f]{64}\Z')
 SAFE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*\Z')
-FAILURES = {'SCHEMA_UNAVAILABLE', 'SCHEMA_INCOMPATIBLE', 'RELEASE_IDENTITY_INVALID', 'RUNTIME_NOT_READY'}
+FAILURES = {'SCHEMA_UNAVAILABLE', 'SCHEMA_INCOMPATIBLE', 'RELEASE_IDENTITY_INVALID', 'RUNTIME_NOT_READY',
+            'PRODUCTION_ENVIRONMENT_REQUIRED'}
 DB_FIELDS = ('TYPE', 'DRIVER', 'HOSTNAME', 'DATABASE', 'USERNAME', 'PASSWORD', 'HOSTPORT', 'CHARSET', 'PREFIX', 'DEBUG')
-ENV_KEYS = {'APP_ENV'} | {prefix + field for prefix in ('DATABASE_', 'PHP_DATABASE_') for field in DB_FIELDS}
+# Process-level test-payment switches: Think Env reads the PHP_ form, $_ENV the bare form.
+PAYMENT_TEST_KEYS = ('PHP_MARKETPLACE_PAYMENT_TEST_ENABLED', 'MARKETPLACE_PAYMENT_TEST_ENABLED')
+ENV_KEYS = ({'APP_ENV', *PAYMENT_TEST_KEYS}
+            | {prefix + field for prefix in ('DATABASE_', 'PHP_DATABASE_') for field in DB_FIELDS})
 
 
 class Rejected(Exception):
@@ -224,6 +228,17 @@ def effective_environment(image, service_environment):
     # Think Env loads DATABASE_* from $_ENV and falls back to PHP_DATABASE_*.
     # Candidate PATH/LD_*/PHPRC/PHP_INI_SCAN_DIR never enter checker execution.
     return {key: value for key, value in values.items() if key in ENV_KEYS}
+
+
+def require_production_environment(environment):
+    """The release entry only starts production targets; test payment must be off in the process environment.
+
+    The application compares raw getenv('APP_ENV') exactly, so no normalisation is applied here either.
+    The mounted .env is re-checked by the trusted checker with the application's own Env rules.
+    """
+    require(environment.get('APP_ENV') == 'production', 'PRODUCTION_ENVIRONMENT_REQUIRED')
+    for key in PAYMENT_TEST_KEYS:
+        require(environment.get(key, 'false') == 'false', 'PRODUCTION_ENVIRONMENT_REQUIRED')
 
 
 def manifest_from_image(docker, image_id):
@@ -427,6 +442,8 @@ def main():
         nginx = inspect_image(args.docker, compose['services'][args.nginx_service].get('image'))
         inputs = target_inputs(args, compose)
         environment = effective_environment(php, inputs[2])
+        # Before any container (and so any database connection) starts.
+        require_production_environment(environment)
         manifest = manifest_from_image(args.docker, php['Id'])
         result = check_target(args, manifest, inputs, environment)
         mode = 'CHECKED'
