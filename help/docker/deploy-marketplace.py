@@ -159,6 +159,11 @@ def target_inputs(args, compose):
     require(all(service.get(key) is None for key in ('entrypoint', 'command')), 'PRODUCTION_ENVIRONMENT_REQUIRED')
     # Inherited mounts bypass the target whitelist below.
     require(not service.get('volumes_from'), 'PRODUCTION_ENVIRONMENT_REQUIRED')
+    # The image entrypoint runs as root: it chowns the data directories under `set -eu`, Supervisor writes its pid
+    # and socket under /var/run, then drops the workers to www-data. Another user, dropped capabilities or a
+    # read-only root stop the container before any worker starts. Only an absent or null user keeps the image's.
+    require(service.get('user') is None and not service.get('cap_drop') and not service.get('read_only'),
+            'PRODUCTION_ENVIRONMENT_REQUIRED')
     mounts = service.get('volumes', [])
     require(isinstance(mounts, list) and all(isinstance(item, dict) for item in mounts))
     tmpfs = service.get('tmpfs', [])
@@ -229,8 +234,10 @@ def target_inputs(args, compose):
     environment = service.get('environment', {})
     require(isinstance(environment, dict) and all(isinstance(key, str) and (value is None or isinstance(value, str))
                                                for key, value in environment.items()))
-    # These would load PHP ini files or shared objects from outside the image into every PHP process.
-    require(not any(value is not None and (key in ('PHPRC', 'PHP_INI_SCAN_DIR') or key.startswith('LD_'))
+    # PHPRC / PHP_INI_SCAN_DIR / LD_* would load PHP ini files or shared objects from outside the image into every
+    # PHP process. runtime-entrypoint, docker-php-entrypoint, php and php-fpm are all resolved through PATH, so a
+    # changed PATH could pick same-named files from a writable data volume instead of the probed binaries.
+    require(not any(value is not None and (key in ('PHPRC', 'PHP_INI_SCAN_DIR', 'PATH') or key.startswith('LD_'))
                     for key, value in environment.items()), 'PRODUCTION_ENVIRONMENT_REQUIRED')
     return config_mount, networks, environment
 

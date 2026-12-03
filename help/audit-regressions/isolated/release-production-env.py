@@ -321,9 +321,19 @@ try:
     for value in (['legacy'], ['container:x'], ['legacy:ro']):
         expect(inputs(service={'volumes_from': value}) == reason, 'VOLUMES_FROM_REJECTED:' + value[0])
     expect(inputs(service={'volumes_from': []}) is None, 'EMPTY_VOLUMES_FROM_ACCEPTED')
-    for key in ('PHPRC', 'PHP_INI_SCAN_DIR', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT'):
+    for key in ('PHPRC', 'PHP_INI_SCAN_DIR', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT', 'PATH'):
         expect(inputs(service={'environment': {'APP_ENV': 'production', key: '/tmp'}}) == reason,
                'CONFIG_REDIRECT_REJECTED:' + key)
+    # The image resolves runtime-entrypoint, docker-php-entrypoint, php and php-fpm through PATH; another PATH can
+    # pick a file from a writable data mount instead of the binaries the offline probe ran.
+    expect(inputs(service={'environment': {'APP_ENV': 'production', 'PATH': None}}) is None, 'UNSET_PATH_ACCEPTED')
+    # The image entrypoint runs as root: it chowns the data directories under `set -eu`, Supervisor writes its pid
+    # and socket under /var/run, then drops the workers to www-data. Another user, dropped capabilities or a
+    # read-only root stop the container before any worker starts. Only an absent or null user keeps the image's.
+    expect(inputs(service={'user': None, 'cap_drop': [], 'read_only': False}) is None, 'IMAGE_USER_AND_CAPS_ACCEPTED')
+    for key, value in (('user', 'www-data'), ('user', '33:33'), ('user', '0:0'), ('user', ''), ('cap_drop', ['ALL']),
+                       ('cap_drop', ['CHOWN']), ('cap_drop', ['NET_RAW']), ('read_only', True)):
+        expect(inputs(service={key: value}) == reason, 'RUNTIME_IDENTITY_REJECTED:' + key + '=' + repr(value))
 
     # The candidate's own PHP must fill $_ENV, or the bare keys the checker read never reach the application.
     found, fake = probe(outputs())
