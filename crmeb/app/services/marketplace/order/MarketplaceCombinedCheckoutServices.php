@@ -36,6 +36,26 @@ final class MarketplaceCombinedCheckoutServices
             && MarketplaceTradePolicy::v1CreateEnabled();
     }
 
+    /**
+     * Saved checkouts outlive the creation switch: membership, cancellation and reads follow the schema.
+     * Both preview tables, or neither; half of them is a broken database, never "no combined checkout".
+     */
+    public static function tablesPresent(PDO $pdo, string $prefix): bool
+    {
+        if (!preg_match('/\A[A-Za-z0-9_]{0,24}\z/D', $prefix)) throw new AuthUnavailableException();
+        $statement = $pdo->prepare('SELECT COUNT(*) FROM information_schema.TABLES'
+            . ' WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (?,?)');
+        if (!$statement instanceof \PDOStatement
+            || !$statement->execute([$prefix . 'marketplace_combined_checkout', $prefix . 'marketplace_combined_checkout_order'])) {
+            throw new AuthUnavailableException();
+        }
+        return match ((string)$statement->fetchColumn()) {
+            '2' => true,
+            '0' => false,
+            default => throw new AuthUnavailableException(),
+        };
+    }
+
     public function quote(int $uid, array $user, array $body): array
     {
         $this->requireAvailable();
@@ -210,15 +230,15 @@ final class MarketplaceCombinedCheckoutServices
 
     public function detail(int $uid, string $orderNo): array
     {
-        $this->requireAvailable();
         [$pdo, $prefix] = self::database(Db::connect());
+        if (!self::tablesPresent($pdo, $prefix)) throw new ApiException('合单不存在');
         return self::view($pdo, $prefix, self::group($pdo, $prefix, $uid, $orderNo));
     }
 
     public function listing(int $uid): array
     {
-        if (!self::available()) return ['list' => []];
         [$pdo, $prefix] = self::database(Db::connect());
+        if (!self::tablesPresent($pdo, $prefix)) return ['list' => []];
         $statement = $pdo->prepare("SELECT * FROM `{$prefix}marketplace_combined_checkout`
             WHERE uid=? AND state<>'quoted' ORDER BY id DESC LIMIT 20");
         $statement->execute([$uid]);

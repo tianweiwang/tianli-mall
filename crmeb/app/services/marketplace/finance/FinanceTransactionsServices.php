@@ -11,13 +11,13 @@ use app\dao\marketplace\scope\PlatformScope;
 use app\services\marketplace\AuditLogServices;
 use app\services\marketplace\MerchantManagementInput;
 use app\services\marketplace\PlatformAccessServices;
+use app\services\marketplace\order\MarketplaceCombinedCheckoutServices;
 use app\services\marketplace\order\MarketplaceOrderFulfillmentServices;
 use app\services\marketplace\order\MarketplaceOrderRefundFacts;
 use crmeb\compat\think\orm\db\connector\Mysql;
 use crmeb\exceptions\AuthException;
 use crmeb\exceptions\AuthUnavailableException;
 use PDO;
-use think\facade\Config;
 use think\facade\Db;
 use think\exception\HttpException;
 use Throwable;
@@ -66,7 +66,7 @@ final class FinanceTransactionsServices
                 foreach($headers as $header){
                     $id=self::number($header['id'],1);$list[]=FinanceTransactionProjection::row($header,$observations[$id],$draft,$summaries[$id]);
                 }
-                $combinedPayments = $includeCombined && Config::get('marketplace.combined_checkout.enabled', false) === true
+                $combinedPayments = $includeCombined && MarketplaceCombinedCheckoutServices::tablesPresent($pdo, $prefix)
                     ? self::projectCombinedPayments($pdo, $prefix, $list) : null;
                 $data=['schema'=>1,'scope'=>'testing_persisted_payment_v1','real_funds_enabled'=>false,
                     'available_revisions'=>$available,'selected_revision'=>$revision,'rule'=>$draft===null?null:FinanceTransactionProjection::rule($draft),

@@ -8,6 +8,7 @@ use app\dao\marketplace\order\MarketplaceOrderDao;
 use app\dao\marketplace\order\MarketplaceOrderFulfillmentDao;
 use app\dao\marketplace\order\MarketplaceOrderRefundDao;
 use crmeb\compat\think\orm\db\connector\Mysql;
+use app\services\marketplace\order\MarketplaceCombinedCheckoutServices;
 use app\services\marketplace\order\MarketplaceOrderInput;
 use crmeb\exceptions\AuthUnavailableException;
 use crmeb\services\RuntimeLog;
@@ -209,7 +210,7 @@ final class MarketplacePaymentServices
     /** Caller has already resolved the buyer-owned order or locked the root in its admission transaction. */
     public function isCombinedCheckoutOrder(PDO $pdo, int $rootId): bool
     {
-        if (Config::get('marketplace.combined_checkout.enabled', false) !== true) {
+        if (!MarketplaceCombinedCheckoutServices::tablesPresent($pdo, $this->combinedPrefix())) {
             return false;
         }
         $members = $this->combinedTable('marketplace_combined_checkout_order');
@@ -271,11 +272,20 @@ final class MarketplacePaymentServices
 
     private function combinedTable(string $name): string
     {
-        $prefix = Db::connect()->getConfig('prefix');
-        if (!is_string($prefix) || preg_match('/\A[A-Za-z0-9_]*\z/D', $prefix) !== 1 || strlen($prefix . $name) > 64) {
+        $prefix = $this->combinedPrefix();
+        if (strlen($prefix . $name) > 64) {
             self::unavailable();
         }
         return '`' . $prefix . $name . '`';
+    }
+
+    private function combinedPrefix(): string
+    {
+        $prefix = Db::connect()->getConfig('prefix');
+        if (!is_string($prefix) || preg_match('/\A[A-Za-z0-9_]*\z/D', $prefix) !== 1) {
+            self::unavailable();
+        }
+        return $prefix;
     }
 
     /** Consume-only driver gate: no public grant, fresh flag, reconstructed intent or caller-provided context. */

@@ -9,7 +9,6 @@ use crmeb\exceptions\ApiException;
 use crmeb\exceptions\AuthUnavailableException;
 use PDO;
 use think\db\ConnectionInterface;
-use think\facade\Config;
 use think\facade\Db;
 
 final class MarketplaceCombinedCheckoutCancellation
@@ -21,9 +20,9 @@ final class MarketplaceCombinedCheckoutCancellation
 
     public function cancelForCustomer(int $uid, string $orderNo): void
     {
-        if (!self::enabled()) throw new ApiException('合单功能未开启');
         if ($uid < 1 || !preg_match('/\Acc[0-9a-f]{24}\z/D', $orderNo)) throw new ApiException('合单不存在');
-        [$pdo] = self::database(Db::connect(), false);
+        [$pdo, $prefix] = self::database(Db::connect(), false);
+        if (!MarketplaceCombinedCheckoutServices::tablesPresent($pdo, $prefix)) throw new ApiException('合单不存在');
         $this->cancel($pdo, $uid, $orderNo, false);
     }
 
@@ -43,17 +42,11 @@ final class MarketplaceCombinedCheckoutCancellation
         ];
     }
 
-    public static function enabled(): bool
-    {
-        return getenv('APP_ENV') === 'testing'
-            && Config::get('marketplace.combined_checkout.enabled', false) === true;
-    }
-
     private function memberCheckout(PDO $pdo, array $candidate): ?string
     {
-        if (!self::enabled()) return null;
         [$actual, $prefix] = self::database(Db::connect(), false);
         if ($pdo !== $actual) throw new AuthUnavailableException();
+        if (!MarketplaceCombinedCheckoutServices::tablesPresent($pdo, $prefix)) return null;
         $statement = $pdo->prepare("SELECT g.uid,g.order_no,m.mer_id
             FROM `{$prefix}marketplace_combined_checkout_order` m
             JOIN `{$prefix}marketplace_combined_checkout` g ON g.id=m.checkout_id
