@@ -10,6 +10,11 @@ a pool file with env[APP_ENV] would replace the checked value. The candidate ima
 S, and every FPM pool must keep clear_env = no without env[...] for a checked key, otherwise the bare
 MARKETPLACE_* / DATABASE_* values the checker read would never reach the application, or requests and
 console commands would lose $_GET / $_SERVER.
+Every file PHP or php-fpm could load (php.ini candidates, scanned *.ini, include= targets) and every command the
+entrypoint resolves through PATH must resolve, links followed, outside the mountable roots. The four application
+files the checker executes and the candidate's startup gate runs must hash the same in the candidate, and the
+application user (33:33) must be able to read them. Compose may repeat the image's own identity, PATH and
+PHP_INI_SCAN_DIR, and drop capabilities the entrypoint does not use.
 """
 import contextlib
 import hashlib
@@ -125,10 +130,10 @@ STAMP = '[03-Dec-2026 12:24:59] NOTICE: '
 SCAN_DIR = '/usr/local/etc/php/conf.d'
 
 
-def info(api, order='EGPCS', master=None, ini='(none)', scan=SCAN_DIR):
+def info(api, order='EGPCS', master=None, ini='(none)', scan=SCAN_DIR, directory='/usr/local/etc/php'):
     """phpinfo() text as `php -i` / `php-fpm -i` print it, with the look-alike SAPI line and the ini path block
     of tianli/crmeb-php:acceptance (no php.ini, image conf.d); ini / scan None drops that line."""
-    paths = ['Configuration File (php.ini) Path => /usr/local/etc/php']
+    paths = ['Configuration File (php.ini) Path => ' + directory]
     paths += [] if ini is None else ['Loaded Configuration File => ' + ini]
     paths += [] if scan is None else ['Scan this dir for additional .ini files => ' + scan]
     paths += ['Additional .ini files parsed => ' + SCAN_DIR + '/docker-fpm.ini,',
@@ -139,13 +144,16 @@ def info(api, order='EGPCS', master=None, ini='(none)', scan=SCAN_DIR):
             'zend.enable_gc => On => On\n')
 
 
-def dump(*pools, before=()):
+FPM_MAIN = '/usr/local/etc/php-fpm.conf'
+
+
+def dump(*pools, before=(), main=FPM_MAIN):
     """`php-fpm -tt 2>&1`: every NOTICE line twice, blank NOTICE between sections, success line last."""
     body = [*before, '[global]', '\tpid = undefined', '\terror_log = /proc/self/fd/2', ' ']
     for name, entries in pools:
         body += ['[' + name + ']', *entries, ' ']
     lines = [STAMP + line for line in body for _ in (0, 1)]
-    success = STAMP + 'configuration file /usr/local/etc/php-fpm.conf test is successful'
+    success = STAMP + 'configuration file ' + main + ' test is successful'
     return '\n'.join([*lines, success, '', success, '']) + '\n'
 
 
@@ -154,10 +162,50 @@ def pool(*extra, clear_env='no'):
                     '\tsecurity.limit_extensions = .php .phar'])
 
 
-def outputs(**changes):
+# What tianli/crmeb-php:acceptance reports: php-fpm.conf includes the image's pool directory, and its PATH finds
+# the entrypoint, php and coreutils in these directories.
+WALKER = ('FILE ' + FPM_MAIN, 'INCLUDE /usr/local/etc/php-fpm.d/*.conf', 'FILE /usr/local/etc/php-fpm.d/www.conf')
+COMMAND_DIRS = {'mkdir': '/usr/bin', 'chown': '/usr/bin', 'rm': '/usr/bin', 'php-fpm': '/usr/local/sbin'}
+READABLE = (*deploy.CANDIDATE_SOURCES.values(), deploy.MANIFEST_PATH, 'READABLE')
+
+
+def text(lines):
+    return '\n'.join(lines) + '\n'
+
+
+def outputs(walker=(*WALKER, 'END'), commands=None, links=None, resolved_end='END', readable=READABLE, **changes):
+    """Fixed phpinfo / -tt texts, plus a responder for the generated scripts: the include walker, the PATH lookup,
+    the readlink resolver (links maps a path or glob match to what readlink -m prints) and the readability check."""
     value = {FPM_INFO: info('FPM/FastCGI'), CLI_INFO: info('Command Line Interface'), FPM_DUMP: dump(pool())}
     names = {'fpm': FPM_INFO, 'cli': CLI_INFO, 'tt': FPM_DUMP}
-    value.update({names[key]: text for key, text in changes.items()})
+    value.update({names[key]: body for key, body in changes.items()})
+    links = links or {}
+
+    def resolve(script):
+        out = []
+        for line in script.splitlines()[1:]:
+            if line.startswith("r '") and line.endswith("'"):
+                out.append(links.get(line[3:-1], line[3:-1]))
+            elif line.startswith('for f in ') and line.endswith('; do r "$f"; done'):
+                match = line[len('for f in '):-len('; do r "$f"; done')].replace('*', 'x')
+                out.append(links.get(match, match))
+            else:
+                expect(line == 'echo END', 'RESOLVER_SCRIPT_SHAPE')
+        return text(out + ([resolved_end] if resolved_end else []))
+
+    def respond(command):
+        if command.startswith('exec php -n -r \'eval(base64_decode("'):
+            return text(walker)
+        if command.startswith('for c in '):
+            return text(commands if commands is not None else
+                        [COMMAND_DIRS.get(name, '/usr/local/bin') + '/' + name for name in deploy.ENTRYPOINT_COMMANDS])
+        if command.startswith('r() { readlink -m -- "$1" 2>/dev/null || echo \'!\'; }\n'):
+            return resolve(command)
+        if command.startswith("for p in '"):
+            return text(readable)
+        raise AssertionError('UNEXPECTED_PROBE:' + command[:40])
+
+    value['*'] = respond
     return value
 
 
@@ -176,7 +224,8 @@ class FakeDocker:
             return (container + '\n').encode()
         if argv[1:3] == ['start', '--attach'] and len(argv) == 4:
             self.started.append(argv[3])
-            return self.texts[self.created[argv[3]][0][-1]].encode()
+            command = self.created[argv[3]][0][-1]
+            return (self.texts[command] if command in self.texts else self.texts['*'](command)).encode()
         if argv[1] == 'cp' and len(argv) == 4 and argv[3] == '-':
             container, path = argv[2].split(':', 1)
             assert container in self.created and container not in self.removed
@@ -194,13 +243,16 @@ class FakeDocker:
         raise AssertionError('UNEXPECTED_DOCKER_CALL')
 
 
-def probe(texts):
-    """Run the candidate configuration probe against fake Docker; return (reason or None, fake)."""
+def probe(texts, scan_dir=None, call=None):
+    """Run the candidate configuration probe (or `call`) against fake Docker; return (reason or None, fake)."""
     fake = FakeDocker(texts)
     original = deploy.invoke
     deploy.invoke = fake
     try:
-        deploy.require_candidate_reads_environment('docker-fake', 'sha256:' + 'a' * 64)
+        if call is None:
+            deploy.require_candidate_reads_environment('docker-fake', 'sha256:' + 'a' * 64, scan_dir)
+        else:
+            call('docker-fake', 'sha256:' + 'a' * 64)
     except deploy.Rejected as error:
         return error.reason, fake
     finally:
@@ -235,11 +287,26 @@ def extract(fake, call):
         deploy.invoke = original
 
 
-def run_main(service_environment, image_environment=(), texts=None, candidate_hash='d' * 64, apply=False):
-    """Drive main() with every Docker touchpoint replaced; record whether the checker would start."""
+IMAGE_PATH = 'PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
+CHECKER_SOURCES = {'SchemaVersionGate': 'a' * 64, 'SchemaVersionRuntime': 'b' * 64,
+                   'RefundSchemaReadiness': 'c' * 64, 'MarketplaceCombinedCheckoutServices': 'd' * 64}
+
+
+def run_main(service_environment, image_environment=(), texts=None, candidate_hash='d' * 64, apply=False,
+             image_user=None, sources=None):
+    """Drive main() with every Docker touchpoint replaced; record whether the checker would start.
+
+    The fake image carries the acceptance image's PATH unless image_environment sets one; the candidate's four
+    source hashes equal the checker's unless `sources` overrides some (candidate_hash sets the combined one)."""
     calls = []
     fake = FakeDocker(outputs() if texts is None else texts)
-    fake_php = {'Id': 'sha256:' + 'a' * 64, **image(*image_environment)}
+    environment_entries = list(image_environment)
+    if not any(entry.startswith('PATH=') for entry in environment_entries):
+        environment_entries.append(IMAGE_PATH)
+    fake_php = {'Id': 'sha256:' + 'a' * 64, **image(*environment_entries)}
+    if image_user is not None:
+        fake_php['Config']['User'] = image_user
+    candidate = {**CHECKER_SOURCES, 'MarketplaceCombinedCheckoutServices': candidate_hash, **(sources or {})}
     fake_nginx = {'Id': 'sha256:' + 'b' * 64}
     checker = 'sha256:' + 'c' * 64
     compose = {'name': 'release', 'services': {'phpfpm': {'image': 'php'}, 'nginx': {'image': 'nginx'}}}
@@ -249,12 +316,9 @@ def run_main(service_environment, image_environment=(), texts=None, candidate_ha
         'read_compose': lambda args: compose,
         'target_inputs': lambda args, value: ('type=volume', ['n' * 64], dict(service_environment)),
         'manifest_from_image': lambda docker, image_id: calls.append('manifest') or b'{}',
-        'candidate_source_hashes': lambda docker, image_id: calls.append('sources') or {
-            'MarketplaceCombinedCheckoutServices': candidate_hash},
+        'candidate_source_hashes': lambda docker, image_id: calls.append('sources') or dict(candidate),
         'check_target': lambda args, manifest, inputs, environment: calls.append(('check', environment)) or {
-            'status': 'COMPATIBLE', 'source_sha256': {'SchemaVersionGate': 'a' * 64, 'SchemaVersionRuntime': 'b' * 64,
-                                                      'RefundSchemaReadiness': 'c' * 64,
-                                                      'MarketplaceCombinedCheckoutServices': 'd' * 64}},
+            'status': 'COMPATIBLE', 'source_sha256': dict(CHECKER_SOURCES)},
     }
     original = {name: getattr(deploy, name) for name in replaced}
     with tempfile.TemporaryDirectory() as folder:
@@ -314,21 +378,31 @@ try:
     except deploy.Rejected as error:
         missing_probe = error.reason
     expect(missing_probe == 'RELEASE_IDENTITY_INVALID', 'RECEIPT_REQUIRES_PROBE_HASH')
-    # The checker runs its own copy of the application's table probe, so the candidate image must ship the same
-    # bytes: an older candidate could reject ordinary orders the checker's newer probe accepts.
+    # The checker runs its own copies of the schema gate and the application's table probe; the candidate's startup
+    # gate runs the candidate's. Both must be the same bytes, or the checker can pass a candidate whose own gate
+    # (or table probe) then refuses after up has replaced the old service.
     service_path = '/var/www/app/services/marketplace/order/MarketplaceCombinedCheckoutServices.php'
-    expect(deploy.CANDIDATE_SOURCES == {'MarketplaceCombinedCheckoutServices': service_path}
-           and service_path in (ROOT / 'help/docker/marketplace-pre-up.php').read_text(encoding='utf-8'),
-           'SOURCE_PATH_MATCHES_CHECKER')
-    service_body = (ROOT / 'crmeb/app/services/marketplace/order/MarketplaceCombinedCheckoutServices.php').read_bytes()
+    checker_source = (ROOT / 'help/docker/marketplace-pre-up.php').read_text(encoding='utf-8')
+    repository = {'SchemaVersionGate': 'crmeb/crmeb/services/marketplace/SchemaVersionGate.php',
+                  'SchemaVersionRuntime': 'crmeb/crmeb/services/marketplace/SchemaVersionRuntime.php',
+                  'RefundSchemaReadiness': 'crmeb/crmeb/services/marketplace/RefundSchemaReadiness.php',
+                  'MarketplaceCombinedCheckoutServices':
+                      'crmeb/app/services/marketplace/order/MarketplaceCombinedCheckoutServices.php'}
+    expect(set(deploy.CANDIDATE_SOURCES) == set(repository) == set(hashed)
+           and deploy.CANDIDATE_SOURCES['MarketplaceCombinedCheckoutServices'] == service_path, 'SOURCE_SET_MATCHES_RECEIPT')
+    for name, path in deploy.CANDIDATE_SOURCES.items():
+        expect("'" + path + "'" in checker_source, 'SOURCE_PATH_MATCHES_CHECKER:' + name)
+    bodies = {name: (ROOT / path).read_bytes() for name, path in repository.items()}
+    archives = {path: tar_of(Path(path).name, bodies[name]) for name, path in deploy.CANDIDATE_SOURCES.items()}
     candidate = 'sha256:' + 'a' * 64
-    fake = FakeDocker({}, {service_path: tar_of('MarketplaceCombinedCheckoutServices.php', service_body)})
+    fake = FakeDocker({}, archives)
     found, failed = extract(fake, lambda: deploy.candidate_source_hashes('docker-fake', candidate))
-    expect(failed is None and found == {'MarketplaceCombinedCheckoutServices': hashlib.sha256(service_body).hexdigest()},
+    expect(failed is None and found == {name: hashlib.sha256(body).hexdigest() for name, body in bodies.items()},
            'SOURCE_HASHED_FROM_CANDIDATE')
     created = [argv for argv, _ in fake.created.values()]
-    expect(len(created) == 1 and created[0][-1] == candidate and '--network=none' in created[0]
-           and '--pull=never' in created[0] and fake.copied == [service_path], 'SOURCE_READ_FROM_STOPPED_CANDIDATE')
+    expect(len(created) == 4 and all(argv[-1] == candidate and '--network=none' in argv and '--pull=never' in argv
+                                     for argv in created)
+           and fake.copied == list(deploy.CANDIDATE_SOURCES.values()), 'SOURCE_READ_FROM_STOPPED_CANDIDATE')
     expect(sorted(fake.removed) == sorted(fake.created), 'SOURCE_HELPER_REMOVED')
     manifest_path = '/var/www/marketplace-release.json'
     fake = FakeDocker({}, {manifest_path: tar_of('marketplace-release.json', b'{"product":"x"}')})
@@ -340,11 +414,11 @@ try:
     expect(failed == 'RELEASE_IDENTITY_INVALID' and sorted(fake.removed) == sorted(fake.created), 'MANIFEST_SIZE_LIMIT_KEPT')
     for label, archive in (
             ('SYMLINK', tar_of('MarketplaceCombinedCheckoutServices.php', link='/private/x.php')),
-            ('RENAMED', tar_of('Other.php', service_body)),
-            ('EXTRA_MEMBER', tar_of('MarketplaceCombinedCheckoutServices.php', service_body, extra=('x.php',))),
+            ('RENAMED', tar_of('Other.php', bodies['MarketplaceCombinedCheckoutServices'])),
+            ('EXTRA_MEMBER', tar_of('MarketplaceCombinedCheckoutServices.php', bodies['MarketplaceCombinedCheckoutServices'], extra=('x.php',))),
             ('EMPTY', tar_of('MarketplaceCombinedCheckoutServices.php', b'')),
             ('OVERSIZE', tar_of('MarketplaceCombinedCheckoutServices.php', b'x' * (deploy.SOURCE_MAX_BYTES + 1)))):
-        fake = FakeDocker({}, {service_path: archive})
+        fake = FakeDocker({}, {**archives, service_path: archive})
         found, failed = extract(fake, lambda: deploy.candidate_source_hashes('docker-fake', candidate))
         expect(found is None and failed == 'RELEASE_IDENTITY_INVALID', 'SOURCE_REJECTED:' + label)
         expect(sorted(fake.removed) == sorted(fake.created), 'SOURCE_REJECTED_CLEANS_UP:' + label)
@@ -409,18 +483,33 @@ try:
     # The image resolves runtime-entrypoint, docker-php-entrypoint, php and php-fpm through PATH; another PATH can
     # pick a file from a writable data mount instead of the binaries the offline probe ran.
     expect(inputs(service={'environment': {'APP_ENV': 'production', 'PATH': None}}) is None, 'UNSET_PATH_ACCEPTED')
+    # Image-owned directories pass here; require_image_environment then compares them with the probed image.
+    for key, value in (('PATH', '/usr/local/bin:/usr/bin'), ('PHP_INI_SCAN_DIR', SCAN_DIR)):
+        expect(inputs(service={'environment': {'APP_ENV': 'production', key: value}}) is None,
+               'IMAGE_OWNED_DIRECTORIES_ACCEPTED:' + key)
+    for value in ('/usr/bin:', ':/usr/bin', '/usr/bin::/bin', 'usr/bin', '/usr/bin:/var/www/runtime'):
+        expect(inputs(service={'environment': {'APP_ENV': 'production', 'PATH': value}}) == reason,
+               'PATH_WITH_UNOWNED_ENTRY_REJECTED:' + value)
     # The image entrypoint runs as root: it chowns the data directories under `set -eu`, Supervisor writes its pid
-    # and socket under /var/run, then drops the workers to www-data. Another user, dropped capabilities or a
-    # read-only root stop the container before any worker starts. Only an absent or null user keeps the image's.
+    # and socket under /var/run, then drops the workers to www-data. Another user, a dropped capability the
+    # entrypoint uses or a read-only root stop the container before any worker starts.
     expect(inputs(service={'user': None, 'cap_drop': [], 'read_only': False}) is None, 'IMAGE_USER_AND_CAPS_ACCEPTED')
-    for key, value in (('user', 'www-data'), ('user', '33:33'), ('user', '0:0'), ('user', ''), ('cap_drop', ['ALL']),
-                       ('cap_drop', ['CHOWN']), ('cap_drop', ['NET_RAW']), ('read_only', True)):
+    for key, value in (('user', 'www-data'), ('user', '33:33'), ('user', '33'), ('user', ''), ('user', '0:33'),
+                       ('cap_drop', ['ALL']), ('cap_drop', ['CHOWN']), ('cap_drop', ['KILL']),
+                       ('cap_drop', ['SETUID']), ('cap_drop', ['SETGID']), ('cap_drop', ['DAC_OVERRIDE']),
+                       ('cap_drop', ['FOWNER']), ('cap_drop', ['CAP_CHOWN']), ('cap_drop', ['chown']),
+                       ('cap_drop', ['NET_RAW', 'CHOWN']), ('cap_drop', 'CHOWN'), ('cap_drop', ['']),
+                       ('read_only', True)):
         expect(inputs(service={key: value}) == reason, 'RUNTIME_IDENTITY_REJECTED:' + key + '=' + repr(value))
+    # Root spelled out is the image's own identity; capabilities the entrypoint never uses may be dropped.
+    for key, value in (('user', '0'), ('user', '0:0'), ('user', 'root'), ('user', 'root:root'),
+                       ('cap_drop', ['NET_RAW']), ('cap_drop', ['CAP_NET_RAW', 'MKNOD', 'AUDIT_WRITE'])):
+        expect(inputs(service={key: value}) is None, 'EQUIVALENT_RUNTIME_IDENTITY_ACCEPTED:' + key + '=' + repr(value))
 
     # The candidate's own PHP must fill $_ENV, or the bare keys the checker read never reach the application.
     found, fake = probe(outputs())
     expect(found is None, 'PROBE_SHIPPED_IMAGE_ACCEPTED')
-    expect(len(fake.created) == 3 and sorted(fake.started) == sorted(fake.created), 'PROBE_RUNS_THREE_BINARIES')
+    expect(len(fake.created) == 6 and sorted(fake.started) == sorted(fake.created), 'PROBE_RUNS_SIX_CONTAINERS')
     expect(sorted(fake.removed) == sorted(fake.created), 'PROBE_REMOVES_EVERY_CONTAINER')
     for argv, _ in fake.created.values():
         expect(argv[argv.index('--entrypoint') + 1:argv.index('--entrypoint') + 3] == ['/bin/sh', 'sha256:' + 'a' * 64]
@@ -432,10 +521,27 @@ try:
         expect(not any(flag in argv for flag in ('-e', '--env', '--env-file', '--mount', '-v', '--volume', '--network')),
                'PROBE_NO_ENV_OR_MOUNTS:' + argv[-1])
     commands = {argv[-1]: argv for argv, _ in fake.created.values()}
-    expect(set(commands) == {FPM_INFO, CLI_INFO, FPM_DUMP}, 'PROBE_COMMANDS')
+    fixed = {FPM_INFO, CLI_INFO, FPM_DUMP}
+    generated = sorted(command for command in commands if command not in fixed)
+    expect(fixed <= set(commands) and len(generated) == 3
+           and [sum(command.startswith(prefix) for command in generated)
+                for prefix in ('exec php -n -r ', 'for c in ', 'r() { ')] == [1, 1, 1], 'PROBE_COMMANDS')
+    # The walker starts at the file php-fpm -tt reported testing; the PATH lookup names every entrypoint command.
+    walker = next(command for command in generated if command.startswith('exec php -n -r '))
+    expect(walker.endswith("-- '" + FPM_MAIN + "'"), 'PROBE_WALKER_STARTS_AT_MAIN_CONFIG')
+    lookup = next(command for command in generated if command.startswith('for c in '))
+    expect(lookup.startswith('for c in ' + ' '.join(deploy.ENTRYPOINT_COMMANDS) + ';'), 'PROBE_LOOKS_UP_ENTRYPOINT_COMMANDS')
+    # Every php.ini candidate, scanned glob, FPM file and command is resolved in the image.
+    resolver = next(command for command in generated if command.startswith('r() { '))
+    for path in ('/usr/local/etc/php/php.ini', '/usr/local/etc/php/php-fpm-fcgi.ini', '/usr/local/bin/php.ini',
+                 '/usr/local/sbin/php-fpm.ini', FPM_MAIN, '/usr/local/etc/php-fpm.d/www.conf', '/usr/bin/mkdir',
+                 '/usr/local/bin/runtime-entrypoint'):
+        expect("\nr '" + path + "'\n" in resolver, 'PROBE_RESOLVES:' + path)
+    for pattern in (SCAN_DIR + '/*.ini', SCAN_DIR + '/.*.ini', '/usr/local/etc/php-fpm.d/*.conf'):
+        expect('\nfor f in ' + pattern + '; do r "$f"; done\n' in resolver, 'PROBE_RESOLVES_GLOB:' + pattern)
     # Supervisor starts the FPM master as the image user and the CLI workers as www-data.
     expect(paired(commands[CLI_INFO], '--user', '33:33'), 'PROBE_CLI_AS_WWW_DATA')
-    expect('--user' not in commands[FPM_INFO] and '--user' not in commands[FPM_DUMP], 'PROBE_FPM_AS_IMAGE_USER')
+    expect([command for command, argv in commands.items() if '--user' in argv] == [CLI_INFO], 'PROBE_FPM_AS_IMAGE_USER')
     expect(probe(outputs(fpm=info('FPM/FastCGI', 'egpcs')))[0] is None, 'PROBE_LOWERCASE_E_ACCEPTED')
     # The CLI workers need only $_ENV and $_SERVER (console argv); FPM requests need every superglobal.
     expect(probe(outputs(cli=info('Command Line Interface', 'ES')))[0] is None, 'PROBE_CLI_ES_ACCEPTED')
@@ -465,8 +571,46 @@ try:
                       ('CLI_SCAN:' + path, outputs(cli=info('Command Line Interface', scan=path)))]
     ini_cases += [('FPM_INI_LINE_MISSING', outputs(fpm=info('FPM/FastCGI', ini=None))),
                   ('CLI_SCAN_LINE_MISSING', outputs(cli=info('Command Line Interface', scan=None)))]
+    # With no php.ini loaded, PHP still looks for one in its configuration directory (and the CLI next to its
+    # binary) at every start: a directory under a mountable root is empty offline but filled in production.
+    for directory in ('/run/application', '/var/www/runtime', '/private/etc', '/tmp'):
+        ini_cases += [('FPM_INI_DIRECTORY:' + directory, outputs(fpm=info('FPM/FastCGI', directory=directory))),
+                      ('CLI_INI_DIRECTORY:' + directory, outputs(cli=info('Command Line Interface', directory=directory)))]
+    every_command = [COMMAND_DIRS.get(name, '/usr/local/bin') + '/' + name for name in deploy.ENTRYPOINT_COMMANDS]
+    # The entrypoint runs mkdir / chown under `set -eu`: a PATH that misses one stops the container.
+    path_cases = [('COMMAND_MISSING:' + name, outputs(commands=[line if not line.endswith('/' + name) else '!'
+                                                                for line in every_command]))
+                  for name in ('mkdir', 'chown', 'rm', 'php-fpm', 'runtime-entrypoint')]
+    path_cases += [('COMMAND_IN_DATA_ROOT:/var/www', outputs(commands=['/var/www/runtime/mkdir', *every_command[1:]])),
+                   ('COMMAND_IN_DATA_ROOT:/tmp', outputs(commands=[*every_command[:-1], '/tmp/php-fpm'])),
+                   ('COMMAND_LOOKUP_SHORT', outputs(commands=every_command[:-1])),
+                   ('COMMAND_BUILTIN', outputs(commands=['mkdir', *every_command[1:]]))]
+    # Links are followed: an image file that points into a mountable root loads that root's file in production.
+    for path, target in (('/usr/local/etc/php/php.ini', '/run/application/php.ini'),
+                         ('/usr/local/bin/php.ini', '/private/php.ini'),
+                         (SCAN_DIR + '/x.ini', '/var/www/runtime/zz.ini'),
+                         ('/usr/local/etc/php-fpm.d/www.conf', '/run/application/www.conf'),
+                         ('/usr/local/etc/php-fpm.d/x.conf', '/private/pool.conf'),
+                         ('/usr/local/sbin/php-fpm', '/tmp/php-fpm'),
+                         ('/usr/bin/chown', '!')):
+        path_cases.append(('LINK_INTO_MOUNT:' + path, outputs(links={path: target})))
+    path_cases += [('RESOLVER_END_MISSING', outputs(resolved_end=None))]
+    # php-fpm include= targets must stay image-owned too, wherever the chain leads.
+    for label, walker in (('INCLUDE_DATA_ROOT', (*WALKER, 'INCLUDE /var/www/*.conf', 'END')),
+                          ('INCLUDE_CONFIG_ROOT', (*WALKER, 'INCLUDE /run/application/fpm/*.conf', 'END')),
+                          ('FILE_CONFIG_ROOT', (*WALKER, 'FILE /run/application/x.conf', 'END')),
+                          ('INCLUDE_UNREADABLE', (*WALKER, '!', 'END')),
+                          ('WALKER_STOPPED', (*WALKER, '!')),
+                          ('WALKER_END_MISSING', WALKER),
+                          ('WALKER_OTHER_START', ('FILE /usr/local/etc/other.conf', 'END')),
+                          ('WALKER_UNKNOWN_LINE', (*WALKER, 'SKIP /x', 'END'))):
+        path_cases.append(('FPM_' + label, outputs(walker=walker)))
+    path_cases += [('FPM_MAIN_CONFIG_IN_MOUNT', outputs(tt=dump(pool(), main='/var/www/x.conf'))),
+                   ('FPM_MAIN_CONFIG_QUOTED', outputs(tt=dump(pool(), main="/usr/local/etc/x'.conf"))),
+                   ('FPM_TWO_MAIN_CONFIGS', outputs(tt=dump(pool()) + STAMP + 'configuration file /etc/x.conf test is successful\n'))]
     for label, texts in (
             *ini_cases,
+            *path_cases,
             ('FPM_GPCS', outputs(fpm=info('FPM/FastCGI', 'GPCS'))),
             ('FPM_MASTER_GPCS', outputs(fpm=info('FPM/FastCGI', 'EGPCS', 'GPCS'))),
             ('FPM_EPCS', outputs(fpm=info('FPM/FastCGI', 'EPCS'))),
@@ -500,6 +644,26 @@ try:
         found, fake = probe(texts)
         expect(found == reason, 'PROBE_REJECTED:' + label)
         expect(sorted(fake.removed) == sorted(fake.created), 'PROBE_REJECTED_CLEANS_UP:' + label)
+    # The scan directory in force must be the one both SAPIs report.
+    expect(probe(outputs(), scan_dir=SCAN_DIR)[0] is None, 'PROBE_SCAN_DIR_MATCH_ACCEPTED')
+    expect(probe(outputs(), scan_dir='/etc/php/other.d')[0] == reason, 'PROBE_SCAN_DIR_MISMATCH_REJECTED')
+    expect(probe(outputs(cli=info('Command Line Interface', scan='/etc/php/other.d')), scan_dir=SCAN_DIR)[0] == reason,
+           'PROBE_CLI_SCAN_DIR_MISMATCH_REJECTED')
+
+    # The hashed sources must open for UID 33 at their literal paths.
+    found, fake = probe(outputs(), call=deploy.require_sources_readable)
+    expect(found is None, 'READABLE_ACCEPTED')
+    (argv, _), = fake.created.values()
+    expect(paired(argv, '--user', '33:33') and '--network=none' in argv, 'READABLE_RUNS_AS_UID_33_OFFLINE')
+    expect(sorted(fake.removed) == sorted(fake.created), 'READABLE_CLEANS_UP')
+    for label, lines in (('UNREADABLE', (*READABLE[:-1], 'UNREADABLE')),
+                         ('LINKED', ('/private/x.php', *READABLE[1:])),
+                         ('DANGLING', ('!', *READABLE[1:])),
+                         ('SHORT', READABLE[:-1]),
+                         ('EXTRA', (*READABLE, 'READABLE'))):
+        found, fake = probe(outputs(readable=lines), call=deploy.require_sources_readable)
+        expect(found == 'RELEASE_IDENTITY_INVALID', 'READABLE_REJECTED:' + label)
+        expect(sorted(fake.removed) == sorted(fake.created), 'READABLE_REJECTED_CLEANS_UP:' + label)
 
     # End to end through main(): rejection happens before the checker (and its database connection) starts.
     code, receipt, calls, fake = run_main({'APP_ENV': 'testing'})
@@ -518,15 +682,54 @@ try:
     code, receipt, calls, fake = run_main({'APP_ENV': 'production'})
     expect(code == 0 and receipt.get('status') == 'CHECKED', 'MAIN_PRODUCTION_CHECKED')
     expect(('check', {'APP_ENV': 'production'}) in calls, 'MAIN_PRODUCTION_REACHES_CHECKER')
-    expect(len(fake.created) == 3 and calls[0] == 'manifest', 'MAIN_PROBES_BEFORE_MANIFEST')
+    # Six configuration probes, then the readability probe once the sources are hashed.
+    expect(len(fake.created) == 7 and calls[0] == 'manifest', 'MAIN_PROBES_BEFORE_MANIFEST')
+    expect(sorted(fake.removed) == sorted(fake.created), 'MAIN_PROBES_CLEAN_UP')
     expect(calls[1] == 'sources', 'MAIN_HASHES_CANDIDATE_BEFORE_CHECKER')
-    # A candidate whose table probe differs from the checker's copy is refused before any up.
-    for apply in (False, True):
-        code, receipt, calls, fake = run_main({'APP_ENV': 'production'}, candidate_hash='f' * 64, apply=apply)
-        label = ':APPLY' if apply else ''
-        expect(code == 2 and receipt == {'status': 'REJECTED', 'reason': 'RELEASE_IDENTITY_INVALID',
-                                         'changes_may_have_occurred': False}, 'MAIN_REJECTS_SOURCE_MISMATCH' + label)
-        expect(calls.count(('check', {'APP_ENV': 'production'})) == 1, 'MAIN_SOURCE_MISMATCH_STOPS_AFTER_FIRST_CHECK' + label)
+    expect(fake.created[fake.started[-1]][0][-1].startswith("for p in '"), 'MAIN_READABILITY_PROBE_LAST')
+    # A candidate whose table probe or startup gate differs from the checker's copy is refused before any up:
+    # the checker could pass a target the candidate's own gate then refuses after the old service is replaced.
+    for name in CHECKER_SOURCES:
+        for apply in (False, True):
+            code, receipt, calls, fake = run_main({'APP_ENV': 'production'}, sources={name: 'f' * 64}, apply=apply)
+            label = ':' + name + (':APPLY' if apply else '')
+            expect(code == 2 and receipt == {'status': 'REJECTED', 'reason': 'RELEASE_IDENTITY_INVALID',
+                                             'changes_may_have_occurred': False}, 'MAIN_REJECTS_SOURCE_MISMATCH' + label)
+            expect(calls.count(('check', {'APP_ENV': 'production'})) == 1,
+                   'MAIN_SOURCE_MISMATCH_STOPS_AFTER_FIRST_CHECK' + label)
+    # Bytes that match but that UID 33 cannot open would load fine for the checker and fail in the worker.
+    code, receipt, calls, fake = run_main({'APP_ENV': 'production'},
+                                          texts=outputs(readable=(*READABLE[:-1], 'UNREADABLE')))
+    expect(code == 2 and receipt == {'status': 'REJECTED', 'reason': 'RELEASE_IDENTITY_INVALID',
+                                     'changes_may_have_occurred': False}, 'MAIN_REJECTS_UNREADABLE_SOURCE')
+    expect(calls == ['manifest', 'sources'], 'MAIN_UNREADABLE_SOURCE_NEVER_CHECKS_TARGET')
+    expect(sorted(fake.removed) == sorted(fake.created), 'MAIN_UNREADABLE_SOURCE_CLEANS_UP')
+    # Repeating what the image already sets, or running as the image's own root identity, changes nothing.
+    image_path = IMAGE_PATH.split('=', 1)[1]
+    for label, service, image_environment, user in (
+            ('COMPOSE_SAME_PATH', {'PATH': image_path}, (), None),
+            ('IMAGE_SCAN_DIR', {}, ('PHP_INI_SCAN_DIR=' + SCAN_DIR,), None),
+            ('COMPOSE_SCAN_DIR', {'PHP_INI_SCAN_DIR': SCAN_DIR}, (), None),
+            ('COMPOSE_SAME_SCAN_DIR', {'PHP_INI_SCAN_DIR': SCAN_DIR}, ('PHP_INI_SCAN_DIR=' + SCAN_DIR,), None),
+            ('IMAGE_USER_0:0', {}, (), '0:0'),
+            ('IMAGE_USER_ROOT', {}, (), 'root')):
+        code, receipt, calls, fake = run_main({'APP_ENV': 'production', **service}, image_environment, image_user=user)
+        expect(code == 0 and receipt.get('status') == 'CHECKED', 'MAIN_EQUIVALENT_ACCEPTED:' + label)
+    # A scan directory PHP does not report, another PATH, or a non-root image user is refused before the checker.
+    for label, service, image_environment, user, probes in (
+            ('COMPOSE_OTHER_SCAN_DIR', {'PHP_INI_SCAN_DIR': '/etc/php/other.d'}, (), None, True),
+            ('IMAGE_OTHER_SCAN_DIR', {}, ('PHP_INI_SCAN_DIR=/etc/php/other.d',), None, True),
+            ('COMPOSE_SCAN_DIR_UNSET', {'PHP_INI_SCAN_DIR': None}, ('PHP_INI_SCAN_DIR=' + SCAN_DIR,), None, False),
+            ('COMPOSE_OTHER_PATH', {'PATH': '/usr/local/bin:/usr/bin'}, (), None, False),
+            ('IMAGE_PATH_EMPTY', {}, ('PATH=',), None, False),
+            ('IMAGE_PATH_MOUNT', {}, ('PATH=/usr/local/bin:/var/www/runtime',), None, False),
+            ('IMAGE_USER_WWW_DATA', {}, (), 'www-data', False),
+            ('IMAGE_USER_33', {}, (), '33:33', False)):
+        code, receipt, calls, fake = run_main({'APP_ENV': 'production', **service}, image_environment, image_user=user)
+        expect(code == 2 and receipt == {'status': 'REJECTED', 'reason': reason, 'changes_may_have_occurred': False},
+               'MAIN_REJECTS_IMAGE_IDENTITY:' + label)
+        expect(not calls and bool(fake.created) == probes, 'MAIN_IMAGE_IDENTITY_NEVER_CHECKS_TARGET:' + label)
+        expect(sorted(fake.removed) == sorted(fake.created), 'MAIN_IMAGE_IDENTITY_CLEANS_UP:' + label)
     # The acceptance image's own Env (PHP_INI_DIR is a build-time path PHP itself never reads).
     shipped_env = ('PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'PHPIZE_DEPS=autoconf file g++',
                    'PHP_INI_DIR=/usr/local/etc/php', 'PHP_LDFLAGS=-Wl,-O1 -pie', 'PHP_VERSION=8.2.30')
