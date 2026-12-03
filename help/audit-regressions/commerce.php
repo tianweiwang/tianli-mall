@@ -175,7 +175,7 @@ function walletAction(string $database, string $action): array
 
 class CheckoutCalculation extends StoreOrderComputedServices
 {
-    public function computedOrder(int $uid, array $userInfo, array $cartGroup, int $addressId, string $payType, bool $useIntegral = false, int $couponId = 0, bool $isCreate = false, int $shippingType = 1, int $is_gift = 0)
+    public function computedOrder(int $uid, array $userInfo, array &$cartGroup, int $addressId, string $payType, bool $useIntegral = false, int $couponId = 0, bool $isCreate = false, int $shippingType = 1, int $is_gift = 0, bool $marketplace = false)
     {
         [$price, $coupon] = $this->useCouponId($couponId, $uid, $cartGroup['cartInfo'], 40, $isCreate);
         // Only unrelated postage/integral calculations are replaced.
