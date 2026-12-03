@@ -3096,6 +3096,8 @@ HTML;
         } else {
             throw new ApiException('订单不存在');
         }
+        // V1 marketplace orders share store_order but never use friend pay: refuse before any detail is read.
+        MarketplaceTradePolicy::assertLegacyOrder($orderInfo);
         $orderInfo = $this->tidyOrder($orderInfo, true);
         /** @var UserServices $userServices */
         $userServices = app()->make(UserServices::class);
