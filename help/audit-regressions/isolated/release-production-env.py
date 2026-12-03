@@ -132,9 +132,11 @@ STAMP = '[03-Dec-2026 12:24:59] NOTICE: '
 SCAN_DIR = '/usr/local/etc/php/conf.d'
 
 
-def info(api, order='EGPCS', master=None, ini='(none)', scan=SCAN_DIR, directory='/usr/local/etc/php'):
-    """phpinfo() text as `php -i` / `php-fpm -i` print it, with the look-alike SAPI line and the ini path block
-    of tianli/crmeb-php:acceptance (no php.ini, image conf.d); ini / scan None drops that line."""
+def info(api, order='EGPCS', master=None, ini='(none)', scan=SCAN_DIR, directory='/usr/local/etc/php',
+         pdo='sqlite, mysql'):
+    """phpinfo() text as `php -i` / `php-fpm -i` print it, with the look-alike SAPI line, the ini path block and
+    the PDO driver list of tianli/crmeb-php:acceptance (no php.ini, image conf.d); ini / scan / pdo None drops
+    that line."""
     paths = ['Configuration File (php.ini) Path => ' + directory]
     paths += [] if ini is None else ['Loaded Configuration File => ' + ini]
     paths += [] if scan is None else ['Scan this dir for additional .ini files => ' + scan]
@@ -143,7 +145,7 @@ def info(api, order='EGPCS', master=None, ini='(none)', scan=SCAN_DIR, directory
     return ('phpinfo()\nPHP Version => 8.2.30\n\nSystem => Linux\nServer API => ' + api + '\n'
             'Server API (SAPI) Abstraction Layer => something else\n' + '\n'.join(paths) + '\nCore\n\n'
             'variables_order => ' + order + ' => ' + (order if master is None else master) + '\n'
-            'zend.enable_gc => On => On\n')
+            'zend.enable_gc => On => On\n' + ('' if pdo is None else 'PDO\n\nPDO drivers => ' + pdo + '\n'))
 
 
 FPM_MAIN = '/usr/local/etc/php-fpm.conf'
@@ -168,7 +170,10 @@ def pool(*extra, clear_env='no', chroot='undefined'):
 
 # What tianli/crmeb-php:acceptance reports: php-fpm.conf includes the image's pool directory, and its PATH finds
 # the entrypoint, php and coreutils in these directories.
-WALKER = ('FILE ' + FPM_MAIN, 'INCLUDE /usr/local/etc/php-fpm.d/*.conf', 'FILE /usr/local/etc/php-fpm.d/www.conf')
+FPM_INCLUDE = '/usr/local/etc/php-fpm.d/*.conf'
+WALKER = ('FILE ' + json.dumps(FPM_MAIN), 'INCLUDE ' + json.dumps(FPM_INCLUDE),
+          'FILE ' + json.dumps('/usr/local/etc/php-fpm.d/www.conf'))
+SCANNED = {SCAN_DIR: ['docker-fpm.ini', 'docker-php-ext-sodium.ini']}
 COMMAND_DIRS = {'mkdir': '/usr/bin', 'chown': '/usr/bin', 'rm': '/usr/bin', 'php-fpm': '/usr/local/sbin'}
 DOUBLED_COMMANDS = [COMMAND_DIRS.get(name, '/usr/local/bin/') + '/' + name for name in deploy.ENTRYPOINT_COMMANDS]
 READABLE = (*deploy.CANDIDATE_SOURCES.values(), deploy.MANIFEST_PATH, 'READABLE')
@@ -182,17 +187,23 @@ PHP_PREFIX = "exec /usr/local/bin/php -n -r 'eval(base64_decode(\""
 
 
 def decoded(command):
-    """(source, arguments) of a php_script probe command, or None for any other command."""
+    """(source, arguments) of a php_script probe command, or None for any other command: the source must start by
+    decoding $argv, and each argument travels base64-encoded."""
     if not command.startswith(PHP_PREFIX):
         return None
     encoded, separator, rest = command[len(PHP_PREFIX):].partition("\"));' --")
-    expect(separator and re.fullmatch(r"(?: '[^']*')*", rest), 'PHP_SCRIPT_SHAPE')
-    return base64.b64decode(encoded).decode(), re.findall(r" '([^']*)'", rest)
+    expect(separator and re.fullmatch(r"(?: '[A-Za-z0-9+/=]*')*", rest), 'PHP_SCRIPT_SHAPE')
+    source = base64.b64decode(encoded, validate=True).decode()
+    expect(source.startswith(deploy.PHP_ARGUMENTS), 'PHP_SCRIPT_ARGUMENTS')
+    arguments = [base64.b64decode(value, validate=True).decode() for value in re.findall(r" '([^']*)'", rest)]
+    return source[len(deploy.PHP_ARGUMENTS):], arguments
 
 
-def walk(path, links, out):
-    """PATH_WALKER's walk(): links maps a path to what readlink prints for it ('!' when unreadable)."""
-    todo, done, followed = [part for part in path.split('/') if part], '', 0
+def walk(path, links, out, absent=frozenset(), denied=frozenset()):
+    """PATH_WALKER's walk(): links maps a path to what readlink prints for it ('!' when unreadable); a path in
+    absent is missing from its listed parent (it and what follows are visited, not looked up); one in denied
+    cannot be looked up although its parent may hold it."""
+    todo, done, followed, missing = [part for part in path.split('/') if part], '', 0, False
     while todo:
         part = todo.pop(0)
         if part == '.':
@@ -202,6 +213,15 @@ def walk(path, links, out):
             continue
         following = done + '/' + part
         out.append('V ' + json.dumps(following))
+        if missing:
+            done = following
+            continue
+        if following in denied:
+            out.append('!')
+            return False
+        if following in absent:
+            missing, done = True, following
+            continue
         if following in links:
             target = links[following]
             followed += 1
@@ -214,30 +234,59 @@ def walk(path, links, out):
             continue
         done = following
     out.append('R ' + json.dumps(done or '/'))
-    return True
+    return done or '/'
 
 
-def path_walker(arguments, links):
-    """PATH_WALKER's output; each glob matches one file, named with its '*' replaced by 'x'."""
+def path_walker(arguments, links, scans=None, globs=None, absent=frozenset(), denied=frozenset()):
+    """PATH_WALKER's output. scans maps a scan directory to its entries (None: it cannot be listed); globs maps an
+    include pattern to the paths expand() considers (default: its parent, then the pattern with '*' as 'x')."""
+    scans = SCANNED if scans is None else scans
     out = []
-    for argument in arguments:
+
+    def walked(name):
+        return walk(name, links, out, absent, denied)
+
+    for index, argument in enumerate(arguments):
         kind, value = argument[:1], argument[1:]
-        expect(kind in ('P', 'G'), 'PATH_WALKER_ARGUMENT')
-        names = [value] if kind == "P" else [str(PurePosixPath(value).parent), value.replace("*", "x")]
-        if not all(walk(name, links, out) for name in names):
+        expect(kind in ('P', 'B', 'S', 'G'), 'PATH_WALKER_ARGUMENT')
+        if kind == 'P' and not walked(value):
             return out
+        if kind == 'B':
+            real = walked(value)
+            if not real:
+                return out
+            for directory in (str(PurePosixPath(value).parent), str(PurePosixPath(real).parent)):
+                if not all(walked(directory + '/' + name) for name in deploy.INI_NAMES):
+                    return out
+        if kind == 'S':
+            if not walked(value):
+                return out
+            entries = scans.get(value, [])
+            if entries is None:
+                return out + ['!']
+            if not all(walked(value + '/' + name) for name in entries if name.endswith('.ini')):
+                return out
+        if kind == 'G':
+            names = (globs or {}).get(value, [str(PurePosixPath(value).parent), value.replace('*', 'x')])
+            if not all(walked(name) for name in names):
+                return out
+        out.append('D ' + str(index))
     return out + ['END']
 
 
-def first_resolved_only(lines):
-    """PATH_WALKER output with every R line after the first dropped."""
-    first = next(n for n, line in enumerate(lines) if line.startswith('R '))
-    return [line for n, line in enumerate(lines) if n <= first or not line.startswith('R ')]
+def resolved_dropped(lines, index):
+    """PATH_WALKER output with the last R line before the index-th D line dropped: that argument resolves one path
+    too few."""
+    closing = [n for n, line in enumerate(lines) if line.startswith('D ')][index]
+    last = max(n for n in range(closing) if lines[n].startswith('R '))
+    return lines[:last] + lines[last + 1:]
 
 
-def outputs(walker=(*WALKER, 'END'), commands=None, links=None, walked=None, readable=READABLE, **changes):
+def outputs(walker=(*WALKER, 'END'), commands=None, links=None, walked=None, readable=READABLE, scans=None,
+            globs=None, absent=frozenset(), denied=frozenset(), **changes):
     """Fixed phpinfo / -tt texts, plus a responder for the generated scripts: the PATH lookup, the include walker,
-    the path walker (links maps a path to its readlink target; walked rewrites its lines) and the readability check."""
+    the path walker (links / scans / globs / absent / denied shape the image it walks, see path_walker; walked
+    rewrites its lines) and the readability check."""
     value = {FPM_INFO: info('FPM/FastCGI'), CLI_INFO: info('Command Line Interface'), FPM_DUMP: dump(pool())}
     names = {'fpm': FPM_INFO, 'cli': CLI_INFO, 'tt': FPM_DUMP}
     value.update({names[key]: body for key, body in changes.items()})
@@ -253,7 +302,7 @@ def outputs(walker=(*WALKER, 'END'), commands=None, links=None, walked=None, rea
         if source == deploy.FPM_INCLUDE_WALKER:
             return text(walker)
         if source == deploy.PATH_WALKER:
-            lines = path_walker(arguments, links)
+            lines = path_walker(arguments, links, scans, globs, absent, denied)
             return text(walked(lines) if walked else lines)
         expect(source == deploy.READABLE_SCRIPT, 'UNEXPECTED_PHP_SCRIPT')
         return text(readable)
@@ -267,13 +316,14 @@ class FakeDocker:
 
     def __init__(self, texts, files=None):
         self.texts, self.created, self.started, self.removed = texts, {}, [], []
-        self.files, self.copied = files or {}, []
+        self.files, self.copied, self.environments = files or {}, [], {}
 
-    def __call__(self, argv, **_):
+    def __call__(self, argv, environment=None, **_):
         if argv[1] == 'create':
             container = uuid.uuid4().hex * 2
             ownership = argv[argv.index('--label') + 1].split('=', 1)[1]
             self.created[container] = (argv, ownership)
+            self.environments[container] = environment
             return (container + '\n').encode()
         if argv[1:3] == ['start', '--attach'] and len(argv) == 4:
             self.started.append(argv[3])
@@ -296,7 +346,7 @@ class FakeDocker:
         raise AssertionError('UNEXPECTED_DOCKER_CALL')
 
 
-def probe(texts, scan_dir=None, call=None, path_directories=(), dropped=frozenset()):
+def probe(texts, scan_dir=None, call=None, path_directories=(), dropped=frozenset(), service_environment=None):
     """Run the candidate configuration probe (or `call`) against fake Docker; return (reason or None, fake)."""
     fake = FakeDocker(texts)
     original = deploy.invoke
@@ -304,7 +354,7 @@ def probe(texts, scan_dir=None, call=None, path_directories=(), dropped=frozense
     try:
         if call is None:
             deploy.require_candidate_reads_environment('docker-fake', 'sha256:' + 'a' * 64, scan_dir,
-                                                   path_directories, dropped)
+                                                   path_directories, dropped, service_environment)
         else:
             call('docker-fake', 'sha256:' + 'a' * 64)
     except deploy.Rejected as error:
@@ -589,14 +639,24 @@ try:
     expect(scripts[deploy.FPM_INCLUDE_WALKER] == [FPM_MAIN], 'PROBE_WALKER_STARTS_AT_MAIN_CONFIG')
     lookup = next(command for command in generated if command.startswith('for c in '))
     expect(lookup.startswith('for c in ' + ' '.join(deploy.ENTRYPOINT_COMMANDS) + ';'), 'PROBE_LOOKS_UP_ENTRYPOINT_COMMANDS')
-    # Every php.ini candidate, scanned glob, FPM file and command is walked in the image.
+    # Every php.ini candidate, scan directory, FPM file and command is walked in the image. The binaries are walked
+    # as B, which also walks the php.ini names next to them (spelt and resolved); a scan directory as S, which
+    # walks every *.ini entry it lists, hidden ones too; include patterns as G.
     walked_arguments = scripts[deploy.PATH_WALKER]
-    for path in ('/usr/local/etc/php/php.ini', '/usr/local/etc/php/php-fpm-fcgi.ini', '/usr/local/bin/php.ini',
-                 '/usr/local/sbin/php-fpm.ini', FPM_MAIN, '/usr/local/etc/php-fpm.d/www.conf', '/usr/bin/mkdir',
-                 '/usr/local/bin/runtime-entrypoint'):
+    for path in ('/usr/local/etc/php/php.ini', '/usr/local/etc/php/php-fpm-fcgi.ini', FPM_MAIN,
+                 '/usr/local/etc/php-fpm.d/www.conf', '/usr/bin/mkdir', '/usr/local/bin/runtime-entrypoint'):
         expect('P' + path in walked_arguments, 'PROBE_RESOLVES:' + path)
-    for pattern in (SCAN_DIR + '/*.ini', SCAN_DIR + '/.*.ini', '/usr/local/etc/php-fpm.d/*.conf'):
-        expect('G' + pattern in walked_arguments, 'PROBE_RESOLVES_GLOB:' + pattern)
+    for binary in ('/usr/local/bin/php', '/usr/local/sbin/php-fpm'):
+        expect('B' + binary in walked_arguments, 'PROBE_RESOLVES_BINARY:' + binary)
+    expect('S' + SCAN_DIR in walked_arguments, 'PROBE_RESOLVES_SCAN_DIR')
+    expect('G' + FPM_INCLUDE in walked_arguments, 'PROBE_RESOLVES_GLOB:' + FPM_INCLUDE)
+    # Root probes may list and read what the root FPM master can; the CLI probe runs without that capability.
+    for argv in fake.created.values():
+        argv = argv[0]
+        expect(('--cap-add=DAC_READ_SEARCH' in argv) == paired(argv, '--user', '0:0')
+               and argv.count('--cap-add=DAC_READ_SEARCH') <= 1
+               and not any(a.startswith('--cap-add') and a != '--cap-add=DAC_READ_SEARCH' for a in argv),
+               'PROBE_ROOT_CAPABILITY_ONLY:' + argv[-1])
     # Supervisor starts the FPM master as root (the identity require_image_environment verified) and the CLI
     # workers as www-data; every other probe runs as root too.
     expect(paired(commands[CLI_INFO], '--user', '33:33'), 'PROBE_CLI_AS_WWW_DATA')
@@ -659,7 +719,8 @@ try:
                          # even though the chain leads back into the image.
                          ('/usr/local/etc/php-fpm.d', '/private/d/../../usr/local/etc/pool.d'),
                          ('/usr/local/etc/php', '../../../var/www/../../usr/local/etc/php-real')):
-        path_cases.append(('LINK_INTO_MOUNT:' + path, outputs(links={path: target})))
+        path_cases.append(('LINK_INTO_MOUNT:' + path, outputs(links={path: target}, scans={
+            SCAN_DIR: [*SCANNED[SCAN_DIR], 'x.ini']})))
     # A scan directory under a mountable root fails on the directory itself, even when it links back to an
     # image directory whose files all resolve outside the roots.
     path_cases.append(('SCAN_DIR_LINK_FROM_MOUNT', outputs(
@@ -669,19 +730,27 @@ try:
     chain['/usr/local/etc/l' + str(deploy.PATH_LINK_LIMIT)] = '/usr/local/etc/php-real'
     path_cases += [('LINK_LIMIT', outputs(links={'/usr/local/etc/php': '/usr/local/etc/l0', **chain})),
                    ('WALKER_RESOLVED_END_MISSING', outputs(walked=lambda lines: lines[:-1])),
-                   ('WALKER_RESOLVED_TOO_FEW', outputs(walked=first_resolved_only)),
+                   # Arguments 0 and 8 of the shipped image's walk are the first php.ini path and B/usr/local/bin/php.
+                   ('WALKER_PATH_RESOLVED_TOO_FEW', outputs(walked=lambda lines: resolved_dropped(lines, 0))),
+                   ('WALKER_BINARY_RESOLVED_TOO_FEW', outputs(walked=lambda lines: resolved_dropped(lines, 8))),
+                   ('WALKER_CLOSE_MISSING', outputs(walked=lambda lines: [line for line in lines if line != 'D 3'])),
+                   ('WALKER_CLOSE_OUT_OF_ORDER', outputs(walked=lambda lines: ['D 2' if line == 'D 1' else line
+                                                                               for line in lines])),
                    ('WALKER_UNKNOWN_KIND', outputs(walked=lambda lines: ['X "/usr"', *lines])),
                    ('WALKER_BAD_JSON', outputs(walked=lambda lines: ['V /private', *lines])),
                    ('WALKER_RELATIVE', outputs(walked=lambda lines: ['R "usr"', *lines]))]
     # php-fpm include= targets must stay image-owned too, wherever the chain leads.
-    for label, walker in (('INCLUDE_DATA_ROOT', (*WALKER, 'INCLUDE /var/www/*.conf', 'END')),
-                          ('INCLUDE_CONFIG_ROOT', (*WALKER, 'INCLUDE /run/application/fpm/*.conf', 'END')),
-                          ('FILE_CONFIG_ROOT', (*WALKER, 'FILE /run/application/x.conf', 'END')),
+    for label, walker in (('INCLUDE_DATA_ROOT', (*WALKER, 'INCLUDE ' + json.dumps('/var/www/*.conf'), 'END')),
+                          ('INCLUDE_CONFIG_ROOT', (*WALKER, 'INCLUDE ' + json.dumps('/run/application/fpm/*.conf'),
+                                                   'END')),
+                          ('FILE_CONFIG_ROOT', (*WALKER, 'FILE ' + json.dumps('/run/application/x.conf'), 'END')),
+                          ('INCLUDE_RELATIVE', (*WALKER, 'INCLUDE ' + json.dumps('pool.d/*.conf'), 'END')),
                           ('INCLUDE_UNREADABLE', (*WALKER, '!', 'END')),
                           ('WALKER_STOPPED', (*WALKER, '!')),
                           ('WALKER_END_MISSING', WALKER),
-                          ('WALKER_OTHER_START', ('FILE /usr/local/etc/other.conf', 'END')),
-                          ('WALKER_UNKNOWN_LINE', (*WALKER, 'SKIP /x', 'END'))):
+                          ('WALKER_OTHER_START', ('FILE ' + json.dumps('/usr/local/etc/other.conf'), 'END')),
+                          ('WALKER_UNKNOWN_LINE', (*WALKER, 'SKIP ' + json.dumps('/x'), 'END')),
+                          ('WALKER_UNQUOTED', (*WALKER, 'FILE /usr/local/etc/x.conf', 'END'))):
         path_cases.append(('FPM_' + label, outputs(walker=walker)))
     path_cases += [('FPM_MAIN_CONFIG_IN_MOUNT', outputs(tt=dump(pool(), main='/var/www/x.conf'))),
                    ('FPM_MAIN_CONFIG_QUOTED', outputs(tt=dump(pool(), main="/usr/local/etc/x'.conf"))),
@@ -729,20 +798,36 @@ try:
            'PROBE_CLI_SCAN_DIR_MISMATCH_REJECTED')
 
     # The PHP_INI_SCAN_DIR in force reaches the PHP probes, so they read what production reads.
-    found, fake = probe(outputs(), scan_dir=SCAN_DIR)
-    commands = {argv[-1]: argv for argv, _ in fake.created.values()}
-    expect(all(paired(commands[command], '--env', 'PHP_INI_SCAN_DIR=' + SCAN_DIR)
-               for command in (FPM_INFO, CLI_INFO, FPM_DUMP)), 'PROBE_SCAN_DIR_PASSED')
+    # Docker reads each value from its own environment (`-e NAME`), so none enters argv; the Compose service
+    # environment reaches the same probes, and an unset (null) key is left out.
+    found, fake = probe(outputs(), scan_dir=SCAN_DIR,
+                        service_environment={'APP_ENV': 'production', 'TZ': 'Asia/Shanghai', 'UNSET': None})
+    expect(found is None, 'PROBE_SERVICE_ENVIRONMENT_ACCEPTED')
+    wanted = {'APP_ENV': 'production', 'TZ': 'Asia/Shanghai', 'PHP_INI_SCAN_DIR': SCAN_DIR}
+    for container, (argv, _) in fake.created.items():
+        command, environment = argv[-1], fake.environments[container]
+        if command in (FPM_INFO, CLI_INFO, FPM_DUMP):
+            keys = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == '-e']
+            expect(keys == sorted(wanted) and environment is not None
+                   and all(environment.get(key) == value for key, value in wanted.items())
+                   and 'UNSET' not in environment, 'PROBE_SCAN_DIR_PASSED:' + command)
+            expect(not any(value in argv for value in wanted.values()) and '--env' not in argv,
+                   'PROBE_ENVIRONMENT_NOT_IN_ARGV:' + command)
+        else:
+            expect('-e' not in argv and environment is None, 'PROBE_SCRIPTS_WITHOUT_SERVICE_ENVIRONMENT:' + command)
     # runtime-entrypoint runs /usr/local/bin/php itself: a PATH that finds PHP elsewhere is not what starts.
     every_command = [COMMAND_DIRS.get(name, '/usr/local/bin') + '/' + name for name in deploy.ENTRYPOINT_COMMANDS]
     elsewhere = [line if not line.endswith('/php') else '/usr/bin/php' for line in every_command]
     expect(probe(outputs(commands=elsewhere))[0] == reason, 'PROBE_PHP_ELSEWHERE_REJECTED')
+    # A link to that binary is the same program: both resolve to one file.
+    expect(probe(outputs(commands=elsewhere, links={'/usr/bin/php': '/usr/local/bin/php'}))[0] is None,
+           'PROBE_PHP_LINK_ACCEPTED')
     # `command -v` joins a PATH entry spelt `/usr/local/bin/` and the name as `/usr/local/bin//php`: the same file.
     found, fake = probe(outputs(commands=DOUBLED_COMMANDS))
     expect(found is None, 'PROBE_COMMAND_DOUBLE_SLASH_ACCEPTED')
     walked_arguments = next(script[1] for script in map(decoded, (argv[-1] for argv, _ in fake.created.values()))
                             if script and script[0] == deploy.PATH_WALKER)
-    expect('P/usr/local/bin/php' in walked_arguments and not any('//' in a for a in walked_arguments),
+    expect('B/usr/local/bin/php' in walked_arguments and not any('//' in a for a in walked_arguments),
            'PROBE_COMMAND_DOUBLE_SLASH_NORMALISED')
     # A pool that chroots needs SYS_CHROOT; php-fpm -tt never starts a worker, so only the pair is refused.
     chrooted = outputs(tt=dump(pool(chroot='/var/www')))
@@ -760,6 +845,36 @@ try:
         found, fake = probe(outputs(links=links), path_directories=directories)
         expect(found == reason, 'PROBE_PATH_REJECTED:' + label)
         expect(sorted(fake.removed) == sorted(fake.created), 'PROBE_PATH_REJECTED_CLEANS_UP:' + label)
+    # A directory name with characters a shell or regex would treat specially is still just a directory.
+    expect(probe(outputs(), path_directories=('/opt/c++/bin', *directories))[0] is None, 'PROBE_PATH_PLUS_ACCEPTED')
+
+    # Both SAPIs need pdo_mysql: a scan directory that drops the driver's ini leaves the application offline.
+    for label, change in (('FPM_SQLITE_ONLY', {'fpm': info('FPM/FastCGI', pdo='sqlite')}),
+                          ('FPM_NO_PDO', {'fpm': info('FPM/FastCGI', pdo=None)}),
+                          ('FPM_LOOKALIKE', {'fpm': info('FPM/FastCGI', pdo='sqlite, mysqlx')}),
+                          ('CLI_SQLITE_ONLY', {'cli': info('Command Line Interface', pdo='sqlite')}),
+                          ('CLI_NO_PDO', {'cli': info('Command Line Interface', pdo=None)})):
+        expect(probe(outputs(**change))[0] == reason, 'PROBE_PDO_MYSQL_MISSING_REJECTED:' + label)
+    expect(probe(outputs(fpm=info('FPM/FastCGI', pdo='mysql'), cli=info('Command Line Interface', pdo='mysql')))[0]
+           is None, 'PROBE_PDO_MYSQL_ONLY_ACCEPTED')
+
+    # The path walker's other outcomes: a path that cannot be looked up, a scan directory that cannot be listed,
+    # and a path that simply does not exist (nothing to load now or after the mounts).
+    expect(probe(outputs(denied=frozenset({'/usr/local/etc/php'})))[0] == reason, 'PROBE_PATH_DENIED_REJECTED')
+    expect(probe(outputs(scans={SCAN_DIR: None}))[0] == reason, 'PROBE_SCAN_DIR_UNLISTABLE_REJECTED')
+    expect(probe(outputs(absent=frozenset({'/usr/local/etc/php/php.ini'})))[0] is None, 'PROBE_PATH_ABSENT_ACCEPTED')
+
+    # An include pattern with '*' in a directory level is expanded inside the image: every directory it matches
+    # is walked, so an image-owned layout passes and a matched directory that links into a mount does not, even
+    # when it holds no file the include walker reported.
+    nested = '/usr/local/etc/pools/*/www.conf'
+    nested_walker = (*WALKER, 'INCLUDE ' + json.dumps(nested), 'FILE ' + json.dumps('/usr/local/etc/pools/a/www.conf'),
+                     'END')
+    expanded = {nested: ['/usr/local/etc/pools', '/usr/local/etc/pools/a', '/usr/local/etc/pools/a/www.conf',
+                         '/usr/local/etc/pools/b']}
+    expect(probe(outputs(walker=nested_walker, globs=expanded))[0] is None, 'PROBE_NESTED_INCLUDE_ACCEPTED')
+    expect(probe(outputs(walker=nested_walker, globs=expanded, links={'/usr/local/etc/pools/b': '/var/www/pools'}))[0]
+           == reason, 'PROBE_NESTED_INCLUDE_LINK_INTO_MOUNT_REJECTED')
 
     # The hashed sources must open for UID 33 at their literal paths.
     found, fake = probe(outputs(), call=deploy.require_sources_readable)
@@ -799,6 +914,18 @@ try:
     expect(calls[1] == 'sources', 'MAIN_HASHES_CANDIDATE_BEFORE_CHECKER')
     expect((decoded(fake.created[fake.started[-1]][0][-1]) or ('',))[0] == deploy.READABLE_SCRIPT,
            'MAIN_READABILITY_PROBE_LAST')
+    # The Compose service environment main() resolved is what the PHP probes run with.
+    code, receipt, calls, fake = run_main({'APP_ENV': 'production', 'TZ': 'UTC'})
+    expect(code == 0 and receipt.get('status') == 'CHECKED', 'MAIN_SERVICE_ENVIRONMENT_CHECKED')
+    probed = [fake.environments[container] for container, (argv, _) in fake.created.items()
+              if argv[-1] in (FPM_INFO, CLI_INFO, FPM_DUMP)]
+    expect(len(probed) == 3 and all(environment and environment.get('APP_ENV') == 'production'
+                                    and environment.get('TZ') == 'UTC' for environment in probed),
+           'MAIN_SERVICE_ENVIRONMENT_REACHES_PROBES')
+    # An image PATH with a '+' in a directory name is walked like any other.
+    code, receipt, calls, fake = run_main({'APP_ENV': 'production'}, (
+        'PATH=/opt/c++/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',))
+    expect(code == 0 and receipt.get('status') == 'CHECKED', 'MAIN_PATH_WITH_PLUS_CHECKED')
     # Every directory of the PATH in force, and each entrypoint command name in it, is walked too.
     walked_arguments = next(script[1] for script in map(decoded, (argv[-1] for argv, _ in fake.created.values()))
                             if script and script[0] == deploy.PATH_WALKER)

@@ -8,6 +8,7 @@ that resolve and read files) to read how they load the process environment.
 """
 import argparse
 import base64
+import fnmatch
 import hashlib
 import io
 import json
@@ -69,9 +70,10 @@ PHP_BINARY = '/usr/local/bin/php'
 PATH_LINK_LIMIT = 40
 # php.ini names PHP looks for in its configuration directory and, for the CLI, next to its binary.
 INI_NAMES = ('php.ini', 'php-cli.ini', 'php-fpm-fcgi.ini', 'php-fpm.ini')
-# Paths passed into fixed probe scripts: single-quoted literals, or patterns whose last component alone may glob.
-LITERAL_PATH = re.compile(r'/[A-Za-z0-9._/-]*\Z')
-PATTERN_PATH = re.compile(r'/[A-Za-z0-9._/*-]*\Z')
+# Root probes may list and read whatever the root-run FPM master can (it keeps DAC_OVERRIDE); 33:33 gets nothing.
+ROOT_PROBE_CAPABILITIES = ('--cap-add=DAC_READ_SEARCH',)
+# A Compose variable passed on as `-e NAME`: docker splits the flag at the first '='.
+ENV_NAME = re.compile(r'[^=\0]+\Z')
 # `php-fpm -tt` prints its effective configuration as NOTICE lines: "[name]" section heads, "\tkey = value" entries.
 VARIABLES_ORDER = re.compile(r'[EGPCSegpcs]+')
 FPM_NOTICE = re.compile(r'(?:\[[^\]]*\] )?NOTICE: ?(.*)')
@@ -92,7 +94,7 @@ def require(value, reason='RELEASE_IDENTITY_INVALID'):
 def absolute_path(name):
     """An absolute, already-normalised POSIX path with no `..` component."""
     return (isinstance(name, str) and name.startswith('/') and not name.startswith('//') and '\\' not in name
-            and '..' not in name.split('/') and PurePosixPath(name).as_posix() == name)
+            and '\0' not in name and '..' not in name.split('/') and PurePosixPath(name).as_posix() == name)
 
 
 def list_entry(name):
@@ -118,6 +120,17 @@ def outside_mounts(name):
         return False
     target = PurePosixPath(name)
     return not any(target.is_relative_to(root) or root.is_relative_to(target) for root in INI_FORBIDDEN_ROOTS)
+
+
+def pattern_outside_mounts(pattern):
+    """An absolute, normalised include pattern none of whose possible matches lies under or contains a mountable
+    root. Components are compared depth by depth; a bracket expression counts as matching anything, since a root
+    absent from the image is never listed by the probe yet appears once mounted."""
+    if not absolute_path(pattern):
+        return False
+    parts = PurePosixPath(pattern).parts[1:]
+    return not any(all('[' in part or fnmatch.fnmatchcase(name, part) for name, part in zip(root.parts[1:], parts))
+                   for root in INI_FORBIDDEN_ROOTS)
 
 
 def invoke(argv, *, environment=None, data=None, limit=8 * 1024 * 1024, timeout=300):
@@ -305,6 +318,7 @@ def target_inputs(args, compose):
     for key, value in environment.items():
         if value is None:
             continue
+        require(ENV_NAME.fullmatch(key) and '\0' not in value, 'PRODUCTION_ENVIRONMENT_REQUIRED')
         require(key != 'PHPRC' and not key.startswith('LD_'), 'PRODUCTION_ENVIRONMENT_REQUIRED')
         if key in ('PATH', 'PHP_INI_SCAN_DIR'):
             require(path_list(value), 'PRODUCTION_ENVIRONMENT_REQUIRED')
@@ -371,18 +385,26 @@ def require_production_environment(environment):
         require(environment.get(key, 'false') == 'false', 'PRODUCTION_ENVIRONMENT_REQUIRED')
 
 
-def probe_image(docker, image_id, user, command, scan_dir=None):
-    """Run one fixed shell command from the candidate image as `user`: no network or mounts; the only added
-    environment is the verified PHP_INI_SCAN_DIR the service sets."""
+def probe_image(docker, image_id, user, command, environment=None):
+    """Run one fixed shell command from the candidate image as `user`: no network or mounts. `environment` holds
+    the values the service sets on top of the image's (php.ini and FPM configuration may expand them); docker
+    reads each from its own environment (`-e NAME`), so no value enters argv. Root probes may list and read what
+    the root FPM master can."""
     container = None
     ownership = 'probe-' + uuid.uuid4().hex
     argv = [docker, 'create', '--pull=never', '--network=none', '--name', 'marketplace-' + ownership,
             '--label', 'marketplace.pre-up.owner=' + ownership, '--read-only', '--cap-drop=ALL',
+            *(ROOT_PROBE_CAPABILITIES if user == ROOT else ()),
             '--security-opt=no-new-privileges:true', '--tmpfs', PROBE_TMPFS, '--user', user]
-    if scan_dir is not None:
-        argv += ['--env', 'PHP_INI_SCAN_DIR=' + scan_dir]
+    child_environment = None
+    if environment:
+        child_environment = os.environ.copy()
+        child_environment.update(environment)
+        for key in sorted(environment):
+            argv += ['-e', key]
     try:
-        container = invoke(argv + ['--entrypoint', '/bin/sh', image_id, '-c', command], limit=1024).decode().strip()
+        container = invoke(argv + ['--entrypoint', '/bin/sh', image_id, '-c', command],
+                           environment=child_environment, limit=1024).decode().strip()
         require(CONTAINER_ID.fullmatch(container))
         return invoke([docker, 'start', '--attach', container], limit=1024 * 1024).decode('utf-8', 'replace')
     finally:
@@ -426,16 +448,51 @@ def fpm_pools(dump):
 
 
 def php_script(source, *arguments):
-    """A probe command running `source` with the image's absolute PHP binary and no ini file; arguments are
-    literals the callers validated (no quote can occur)."""
-    encoded = base64.b64encode(source.encode()).decode()
-    quoted = ''.join(f" '{argument}'" for argument in arguments)
+    """A probe command running `source` with the image's absolute PHP binary and no ini file. Each argument is
+    passed base64-encoded (no shell quoting applies to it) and decoded back into $argv before `source` runs."""
+    encoded = base64.b64encode((PHP_ARGUMENTS + source).encode()).decode()
+    quoted = ''.join(f" '{base64.b64encode(argument.encode()).decode()}'" for argument in arguments)
     return f"exec {PHP_BINARY} -n -r 'eval(base64_decode(\"{encoded}\"));' --{quoted}"
 
 
-# Walks php-fpm's include= chain from the main configuration file, printing each file read ("FILE <path>"), each
-# include pattern ("INCLUDE <pattern>"), then "END"; "!" marks anything it cannot follow.
-FPM_INCLUDE_WALKER = r"""
+PHP_ARGUMENTS = r"""
+$argv = array_merge([$argv[0]], array_map(fn($value) => base64_decode($value, true), array_slice($argv, 1)));
+"""
+
+# expand() lists what an absolute glob pattern names, as glob() does, one component at a time: each component with
+# *?[ is matched against the directory's entries (fnmatch, a leading '.' only explicitly). It returns every path
+# considered at any depth and the final matches that exist (links included), or false when a directory it must
+# list cannot be listed.
+PATH_MATCHER = r"""
+function expand($pattern) {
+    $parts = array_values(array_filter(explode('/', $pattern), 'strlen'));
+    $bases = [''];
+    $visited = [];
+    foreach ($parts as $index => $part) {
+        $next = [];
+        foreach ($bases as $base) {
+            if (strpbrk($part, '*?[') === false) { $next[] = $base . '/' . $part; continue; }
+            $names = @scandir($base === '' ? '/' : $base);
+            if ($names === false) { return false; }
+            foreach ($names as $name) {
+                if ($name !== '.' && $name !== '..' && fnmatch($part, $name, FNM_PERIOD)) { $next[] = $base . '/' . $name; }
+            }
+        }
+        sort($next);
+        $visited = array_merge($visited, $next);
+        if (count($visited) > 4096) { return false; }
+        if ($index === count($parts) - 1) {
+            return [$visited, array_values(array_filter($next, fn($name) => is_link($name) || file_exists($name)))];
+        }
+        $bases = array_values(array_filter($next, 'is_dir'));
+    }
+    return false;
+}
+"""
+
+# Walks php-fpm's include= chain from the main configuration file, printing each file read ("FILE <json>"), each
+# include pattern ("INCLUDE <json>"), then "END"; "!" marks anything it cannot follow. FPM skips matched directories.
+FPM_INCLUDE_WALKER = PATH_MATCHER + r"""
 $queue = [$argv[1]];
 $seen = [];
 while ($queue) {
@@ -443,68 +500,95 @@ while ($queue) {
     if (isset($seen[$file])) { continue; }
     $seen[$file] = true;
     if (count($seen) > 256) { echo "!\n"; exit(0); }
-    echo "FILE $file\n";
+    echo 'FILE ', json_encode($file, JSON_UNESCAPED_SLASHES), "\n";
     $text = @file_get_contents($file);
     if ($text === false) { echo "!\n"; exit(0); }
     foreach (preg_split('/\r\n|\n|\r/', $text) as $line) {
         if (!preg_match('/^\s*include\s*=/i', $line)) { continue; }
-        if (!preg_match('#^\s*include\s*=\s*("?)(/[A-Za-z0-9._/*-]+)\1\s*(;.*)?$#i', $line, $match)) {
+        if (!preg_match('#^\s*include\s*=\s*("?)(/[^"\s;$]+)\1\s*(;.*)?$#i', $line, $match)) {
             echo "!\n"; exit(0);
         }
-        echo "INCLUDE {$match[2]}\n";
-        $found = glob($match[2]);
+        echo 'INCLUDE ', json_encode($match[2], JSON_UNESCAPED_SLASHES), "\n";
+        $found = expand($match[2]);
         if ($found === false) { echo "!\n"; exit(0); }
-        sort($found);
-        foreach ($found as $name) { if (!is_dir($name)) { $queue[] = $name; } }
+        foreach ($found[1] as $name) { if (!is_dir($name)) { $queue[] = $name; } }
     }
 }
 echo "END\n";
 """
 
-# Resolves paths one component at a time as the kernel does. Arguments are "P<path>" (one path) or "G<pattern>"
-# (the pattern's directory, then each current match). Prints "V <json>" for every component visited, including
-# each component a symbolic link leads through, "R <json>" for each resolved path (dangling links included), then
-# "END"; "!" marks a link it cannot read or too many links.
-PATH_WALKER = r"""
+# Resolves paths one component at a time as the kernel does, printing "V <json>" for every component visited
+# (each one a symbolic link leads through included) and "R <json>" for each resolved path. A missing component is
+# absent only when its parent lists without it (or the parent is not a directory); the rest of the path is then
+# visited as it would be once created. Argument kinds: "P<path>" one path; "B<binary>" the binary, then each php.ini
+# name next to it as spelt and as resolved; "S<dir>" an ini scan directory, then each *.ini entry (hidden ones
+# too, as PHP scans); "G<pattern>" every path expand() considers. "D <index>" closes each argument, "END" the run;
+# "!" marks a link it cannot read, too many links, or a directory it cannot list.
+PATH_WALKER = PATH_MATCHER + r"""
+function record($kind, $path) { echo $kind, ' ', json_encode($path, JSON_UNESCAPED_SLASHES), "\n"; }
 function walk($path) {
     $todo = array_values(array_filter(explode('/', $path), 'strlen'));
     $done = '';
     $links = 0;
+    $absent = false;
     while ($todo) {
         $part = array_shift($todo);
         if ($part === '.') { continue; }
         if ($part === '..') { $done = $done === '' ? '' : substr($done, 0, strrpos($done, '/')); continue; }
         $next = $done . '/' . $part;
-        echo 'V ' . json_encode($next, JSON_UNESCAPED_SLASHES) . "\n";
-        if (is_link($next)) {
-            $target = readlink($next);
-            if (++$links > LIMIT || $target === false) { echo "!\n"; return false; }
-            if ($target !== '' && $target[0] === '/') { $done = ''; }
-            $todo = array_merge(array_values(array_filter(explode('/', $target), 'strlen')), $todo);
-            continue;
+        record('V', $next);
+        if (!$absent) {
+            $status = @lstat($next);
+            if ($status === false) {
+                $parent = $done === '' ? '/' : $done;
+                $names = @scandir($parent);
+                if ($names === false ? is_dir($parent) : in_array($part, $names, true)) { echo "!\n"; return false; }
+                $absent = true;
+            } elseif (($status['mode'] & 0170000) === 0120000) {
+                $target = @readlink($next);
+                if (++$links > __LIMIT__ || $target === false) { echo "!\n"; return false; }
+                if ($target !== '' && $target[0] === '/') { $done = ''; }
+                $todo = array_merge(array_values(array_filter(explode('/', $target), 'strlen')), $todo);
+                continue;
+            }
         }
         $done = $next;
     }
-    echo 'R ' . json_encode($done === '' ? '/' : $done, JSON_UNESCAPED_SLASHES) . "\n";
-    return true;
+    $resolved = $done === '' ? '/' : $done;
+    record('R', $resolved);
+    return $resolved;
 }
-foreach (array_slice($argv, 1) as $argument) {
+foreach (array_slice($argv, 1) as $index => $argument) {
     $kind = substr($argument, 0, 1);
     $value = substr($argument, 1);
     if ($kind === 'P') {
-        if (!walk($value)) { exit(0); }
+        if (walk($value) === false) { exit(0); }
+    } elseif ($kind === 'B') {
+        $real = walk($value);
+        if ($real === false) { exit(0); }
+        foreach ([dirname($value), dirname($real)] as $directory) {
+            foreach (__INI_NAMES__ as $name) { if (walk($directory . '/' . $name) === false) { exit(0); } }
+        }
+    } elseif ($kind === 'S') {
+        if (walk($value) === false) { exit(0); }
+        $names = @scandir($value);
+        if ($names === false && (is_link($value) || file_exists($value))) { echo "!\n"; exit(0); }
+        foreach ($names ?: [] as $name) {
+            if ($name !== '.' && $name !== '..' && substr($name, -4) === '.ini' && walk($value . '/' . $name) === false) {
+                exit(0);
+            }
+        }
     } elseif ($kind === 'G') {
-        if (!walk(dirname($value))) { exit(0); }
-        $found = glob($value);
+        $found = expand($value);
         if ($found === false) { echo "!\n"; exit(0); }
-        sort($found);
-        foreach ($found as $name) { if (!walk($name)) { exit(0); } }
+        foreach ($found[0] as $name) { if (walk($name) === false) { exit(0); } }
     } else {
         echo "!\n"; exit(0);
     }
+    echo "D $index\n";
 }
 echo "END\n";
-""".replace('LIMIT', str(PATH_LINK_LIMIT))
+""".replace('__LIMIT__', str(PATH_LINK_LIMIT)).replace('__INI_NAMES__', json.dumps(INI_NAMES))
 
 # Run as the application user: prints each argument's real path ("!" when it cannot be resolved), then READABLE
 # when every argument is a regular file it can open and read in full, else UNREADABLE.
@@ -522,7 +606,8 @@ echo $readable ? "READABLE\n" : "UNREADABLE\n";
 """
 
 
-def require_candidate_reads_environment(docker, image_id, scan_dir=None, path_directories=(), dropped=frozenset()):
+def require_candidate_reads_environment(docker, image_id, scan_dir=None, path_directories=(), dropped=frozenset(),
+                                        service_environment=None):
     """The candidate's PHP must see the process environment the checker saw, from image-owned configuration.
 
     The application reads bare MARKETPLACE_* / DATABASE_* keys through $_ENV, which PHP fills only when
@@ -530,40 +615,45 @@ def require_candidate_reads_environment(docker, image_id, scan_dir=None, path_di
     pass the check and then ignore those values. FPM must keep all of EGPCS (a request without $_GET or
     $_SERVER breaks routing); the CLI workers need E and S (console argv). PHP-FPM workers additionally need
     clear_env = no and no env[...] replacing a checked key, and a pool that chroots needs SYS_CHROOT, which
-    `php-fpm -tt` does not exercise. Supervisor starts the FPM master as root (the identity
-    require_image_environment verified) and the CLI workers as www-data; each probe runs as that identity with
-    the PHP_INI_SCAN_DIR in force. Command-line -d flags in Supervisor are image-owned and reviewed (none sets
-    variables_order).
+    `php-fpm -tt` does not exercise. Both SAPIs need the pdo_mysql driver the application connects with.
+    Supervisor starts the FPM master as root (the identity require_image_environment verified) and the CLI workers
+    as www-data; each probe runs as that identity with the service's Compose environment and the PHP_INI_SCAN_DIR
+    in force (ini and FPM files may expand variables). Command-line -d flags in Supervisor are image-owned and
+    reviewed (none sets variables_order).
 
     The probes run without mounts, so every file PHP or php-fpm could load must resolve outside the mountable
     roots, and no link on the way may pass through them: php.ini in the configuration directory or next to the
     binary, each scanned *.ini, each php-fpm include= target, and every PATH directory with each command the
     entrypoint and Supervisor look up there. A path there, or a link pointing there, is absent or dangling now but
-    loaded in production.
+    loaded in production. The `php` Supervisor finds on PATH must be the binary the entrypoint gate runs.
     """
     reason = 'PRODUCTION_ENVIRONMENT_REQUIRED'
     commands = entrypoint_commands(docker, image_id)
-    paths, patterns = [], []
+    probe_environment = {key: value for key, value in (service_environment or {}).items() if value is not None}
+    if scan_dir is not None:
+        probe_environment['PHP_INI_SCAN_DIR'] = scan_dir
+    arguments = []
     for user, command, api, required in ((ROOT, 'exec php-fpm -i', 'FPM/FastCGI', 'EGPCS'),
                                          ('33:33', 'exec php -i', 'Command Line Interface', 'ES')):
-        info = probe_image(docker, image_id, user, command, scan_dir)
+        info = probe_image(docker, image_id, user, command, probe_environment)
         require(phpinfo_value(info, 'Server API') == api, reason)
+        require('mysql' in phpinfo_value(info, 'PDO drivers').split(', '), reason)
         orders = phpinfo_value(info, 'variables_order').split(' => ')
         require(len(orders) == 2 and all(registers(order, required) for order in orders), reason)
         directory = phpinfo_value(info, 'Configuration File (php.ini) Path')
         require(outside_mounts(directory), reason)
-        paths += [f'{directory}/{name}' for name in INI_NAMES]
+        arguments += [f'P{directory}/{name}' for name in INI_NAMES]
         # "(none)" when PHP loads no php.ini / has no scan directory; PHP splits the scan list on ':'.
         loaded = phpinfo_value(info, 'Loaded Configuration File')
         if loaded != '(none)':
             require(outside_mounts(loaded), reason)
-            paths.append(loaded)
+            arguments.append('P' + loaded)
         scanned = phpinfo_value(info, 'Scan this dir for additional .ini files')
         require(scan_dir is None or scanned == scan_dir, reason)
         if scanned != '(none)':
             require(path_list(scanned), reason)
-            patterns += [f'{name}/{glob}' for name in list_directories(scanned) for glob in ('*.ini', '.*.ini')]
-    dump = probe_image(docker, image_id, ROOT, 'exec php-fpm -tt 2>&1', scan_dir)
+            arguments += ['S' + name for name in list_directories(scanned)]
+    dump = probe_image(docker, image_id, ROOT, 'exec php-fpm -tt 2>&1', probe_environment)
     pools = fpm_pools(dump)
     require(pools, reason)
     for settings in pools.values():
@@ -577,11 +667,13 @@ def require_candidate_reads_environment(docker, image_id, scan_dir=None, path_di
         chrooted = any(value not in ('', 'undefined') for value in settings.get('chroot', ()))
         require('SYS_CHROOT' not in dropped or not chrooted, reason)
     files, includes = fpm_configuration_files(docker, image_id, fpm_main_config(dump))
-    binaries = [str(PurePosixPath(commands[ENTRYPOINT_COMMANDS.index(name)]).parent) for name in ('php', 'php-fpm')]
-    paths += files + commands + [f'{directory}/{name}' for directory in binaries for name in INI_NAMES]
-    paths += [*path_directories,
-              *(f'{directory}/{name}' for directory in path_directories for name in ENTRYPOINT_COMMANDS)]
-    require_paths_outside_mounts(docker, image_id, paths, patterns + includes)
+    php = commands[ENTRYPOINT_COMMANDS.index('php')]
+    binaries = ['B' + name for name in (php, PHP_BINARY, commands[ENTRYPOINT_COMMANDS.index('php-fpm')])]
+    arguments += ['P' + name for name in files] + ['G' + name for name in includes] + binaries
+    arguments += ['P' + name for name in commands] + ['P' + name for name in path_directories]
+    arguments += [f'P{directory}/{name}' for directory in path_directories for name in ENTRYPOINT_COMMANDS]
+    resolved = require_paths_outside_mounts(docker, image_id, arguments)
+    require(resolved['B' + php][0] == resolved['B' + PHP_BINARY][0], reason)
 
 
 def fpm_main_config(dump):
@@ -595,7 +687,7 @@ def fpm_main_config(dump):
             names.add(body[len(prefix):-len(suffix)])
     require(len(names) == 1, 'PRODUCTION_ENVIRONMENT_REQUIRED')
     name = names.pop()
-    require(LITERAL_PATH.fullmatch(name) and outside_mounts(name), 'PRODUCTION_ENVIRONMENT_REQUIRED')
+    require(outside_mounts(name), 'PRODUCTION_ENVIRONMENT_REQUIRED')
     return name
 
 
@@ -607,25 +699,26 @@ def fpm_configuration_files(docker, image_id, main_config):
     files, includes = [], []
     for line in output[:-1]:
         kind, _, value = line.partition(' ')
+        try:
+            value = json.loads(value)
+        except ValueError:
+            raise Rejected(reason) from None
         if kind == 'FILE':
-            require(LITERAL_PATH.fullmatch(value) and outside_mounts(value), reason)
+            require(outside_mounts(value), reason)
             files.append(value)
         else:
-            require(kind == 'INCLUDE' and PATTERN_PATH.fullmatch(value) and outside_mounts(value), reason)
+            require(kind == 'INCLUDE' and pattern_outside_mounts(value), reason)
             includes.append(value)
     require(files and files[0] == main_config, reason)
     return files, includes
 
 
 def entrypoint_commands(docker, image_id):
-    """Where the image's PATH resolves each command the entrypoint and Supervisor run, as root. Supervisor's
-    `php think` workers must run the binary runtime-entrypoint uses for the startup gate."""
+    """Where the image's PATH resolves each command the entrypoint and Supervisor run, as root."""
     script = f"for c in {' '.join(ENTRYPOINT_COMMANDS)}; do command -v \"$c\" || echo '!'; done"
     lines = probe_image(docker, image_id, ROOT, script).splitlines()
     require(len(lines) == len(ENTRYPOINT_COMMANDS), 'PRODUCTION_ENVIRONMENT_REQUIRED')
-    found = [command_path(line, name) for line, name in zip(lines, ENTRYPOINT_COMMANDS)]
-    require(found[ENTRYPOINT_COMMANDS.index('php')] == PHP_BINARY, 'PRODUCTION_ENVIRONMENT_REQUIRED')
-    return found
+    return [command_path(line, name) for line, name in zip(lines, ENTRYPOINT_COMMANDS)]
 
 
 def command_path(line, name):
@@ -633,7 +726,7 @@ def command_path(line, name):
     entry spelt with a trailing '/' (list_entry accepts it) prints as `dir//name`."""
     directory, _, base = line.rpartition('/')
     path = directory.rstrip('/') + '/' + name
-    require(base == name and LITERAL_PATH.fullmatch(line) and outside_mounts(path), 'PRODUCTION_ENVIRONMENT_REQUIRED')
+    require(base == name and line.startswith('/') and outside_mounts(path), 'PRODUCTION_ENVIRONMENT_REQUIRED')
     return path
 
 
@@ -648,30 +741,40 @@ def walked_path(line, kind):
     return value if absolute_path(value) else None
 
 
-def require_paths_outside_mounts(docker, image_id, paths, patterns):
-    """Resolve each path (and each pattern's directory and current matches) inside the image one component at a
-    time. No component visited, including each one a link leads through, may lie under a mountable root, and each
-    resolved path, dangling links included, must lie outside them: a mount there hides or replaces it."""
+# Resolved paths PATH_WALKER reports per argument kind: a path; a binary and both php.ini directories' names.
+WALK_RESOLVED = {'P': 1, 'B': 1 + 2 * len(INI_NAMES)}
+
+
+def require_paths_outside_mounts(docker, image_id, arguments):
+    """Resolve each PATH_WALKER argument inside the image one component at a time. No component visited, including
+    each one a link leads through, may lie under a mountable root, and each resolved path, dangling links included,
+    must lie outside them: a mount there hides or replaces it. Returns each argument's resolved paths in order."""
     reason = 'PRODUCTION_ENVIRONMENT_REQUIRED'
-    arguments = []
-    for path in dict.fromkeys(paths):
-        require(LITERAL_PATH.fullmatch(path), reason)
-        arguments.append('P' + path)
-    for pattern in dict.fromkeys(patterns):
-        require(PATTERN_PATH.fullmatch(pattern) and '*' not in str(PurePosixPath(pattern).parent), reason)
-        arguments.append('G' + pattern)
+    arguments = list(dict.fromkeys(arguments))
+    for argument in arguments:
+        kind, value = argument[:1], argument[1:]
+        require(kind in ('P', 'B', 'S', 'G'), reason)
+        require(pattern_outside_mounts(value) if kind == 'G' else absolute_path(value), reason)
     output = probe_image(docker, image_id, ROOT, php_script(PATH_WALKER, *arguments)).splitlines()
     require(output and output[-1] == 'END', reason)
-    resolved = 0
+    results, current = [], []
     for line in output[:-1]:
+        if line.startswith('D '):
+            require(line == f'D {len(results)}' and len(results) < len(arguments), reason)
+            kind = arguments[len(results)][0]
+            require(len(current) == WALK_RESOLVED[kind] if kind in WALK_RESOLVED else kind == 'G' or current, reason)
+            results.append(current)
+            current = []
+            continue
         visited = walked_path(line, 'V')
         if visited is not None:
             require(not any(PurePosixPath(visited).is_relative_to(root) for root in INI_FORBIDDEN_ROOTS), reason)
             continue
         target = walked_path(line, 'R')
         require(target is not None and outside_mounts(target), reason)
-        resolved += 1
-    require(resolved >= len(arguments), reason)
+        current.append(target)
+    require(len(results) == len(arguments) and not current, reason)
+    return dict(zip(arguments, results))
 
 
 def require_sources_readable(docker, image_id):
@@ -904,7 +1007,7 @@ def main():
         require_production_environment(environment)
         # The candidate's own FPM / CLI must fill $_ENV as the checker does; probes run offline.
         dropped = frozenset(capability(name) for name in service.get('cap_drop') or [])
-        require_candidate_reads_environment(args.docker, php['Id'], scan_dir, path_directories, dropped)
+        require_candidate_reads_environment(args.docker, php['Id'], scan_dir, path_directories, dropped, inputs[2])
         manifest = manifest_from_image(args.docker, php['Id'])
         sources = candidate_source_hashes(args.docker, php['Id'])
         require_sources_readable(args.docker, php['Id'])
