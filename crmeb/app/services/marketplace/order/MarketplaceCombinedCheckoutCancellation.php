@@ -185,7 +185,7 @@ final class MarketplaceCombinedCheckoutCancellation
             || $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql'
             || $pdo->getAttribute(PDO::ATTR_ERRMODE) !== PDO::ERRMODE_EXCEPTION
             || !in_array($pdo->getAttribute(PDO::ATTR_EMULATE_PREPARES), [false, 0], true)
-            || !is_string($prefix) || !preg_match('/\A[A-Za-z0-9_]{0,24}\z/D', $prefix)) {
+            || !MarketplaceCombinedCheckoutServices::validPrefix($prefix)) {
             throw new AuthUnavailableException();
         }
         return [$pdo, $prefix];

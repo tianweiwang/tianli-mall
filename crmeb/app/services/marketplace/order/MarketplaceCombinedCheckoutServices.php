@@ -36,24 +36,43 @@ final class MarketplaceCombinedCheckoutServices
             && MarketplaceTradePolicy::v1CreateEnabled();
     }
 
+    /** Any prefix whose longest combined-checkout table name still fits MySQL's 64 characters. */
+    public static function validPrefix(mixed $prefix): bool
+    {
+        return is_string($prefix) && preg_match('/\A[A-Za-z0-9_]*\z/D', $prefix) === 1
+            && strlen($prefix . 'marketplace_combined_checkout_order') <= 64;
+    }
+
     /**
      * Saved checkouts outlive the creation switch: membership, cancellation and reads follow the schema.
      * Both preview tables, or neither; half of them is a broken database, never "no combined checkout".
+     * information_schema lists only tables this account may use, so an empty answer cannot prove absence;
+     * each table is read directly instead, and anything but "readable" or "does not exist" fails closed.
      */
     public static function tablesPresent(PDO $pdo, string $prefix): bool
     {
-        if (!preg_match('/\A[A-Za-z0-9_]{0,24}\z/D', $prefix)) throw new AuthUnavailableException();
-        $statement = $pdo->prepare('SELECT COUNT(*) FROM information_schema.TABLES'
-            . ' WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (?,?)');
-        if (!$statement instanceof \PDOStatement
-            || !$statement->execute([$prefix . 'marketplace_combined_checkout', $prefix . 'marketplace_combined_checkout_order'])) {
-            throw new AuthUnavailableException();
+        if (!self::validPrefix($prefix)) throw new AuthUnavailableException();
+        $checkout = self::tableReadable($pdo, $prefix . 'marketplace_combined_checkout');
+        $members = self::tableReadable($pdo, $prefix . 'marketplace_combined_checkout_order');
+        if ($checkout !== $members) throw new AuthUnavailableException();
+        return $checkout;
+    }
+
+    /** MySQL reports 1146 only to an account entitled to know; a privilege error (1142) hides whether it exists. */
+    private static function tableReadable(PDO $pdo, string $table): bool
+    {
+        try {
+            $statement = $pdo->query('SELECT 1 FROM `' . $table . '` LIMIT 0');
+            if ($statement instanceof \PDOStatement) {
+                $statement->closeCursor();
+                return true;
+            }
+            $code = $pdo->errorInfo()[1] ?? null;
+        } catch (\PDOException $error) {
+            $code = $error->errorInfo[1] ?? null;
         }
-        return match ((string)$statement->fetchColumn()) {
-            '2' => true,
-            '0' => false,
-            default => throw new AuthUnavailableException(),
-        };
+        if ($code === 1146) return false;
+        throw new AuthUnavailableException();
     }
 
     public function quote(int $uid, array $user, array $body): array
@@ -318,7 +337,7 @@ final class MarketplaceCombinedCheckoutServices
         $prefix = $connection->getConfig('prefix');
         if (!$pdo instanceof PDO || $connection !== Db::connect() || $pdo !== Db::connect()->getPdo()
             || $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql'
-            || !is_string($prefix) || !preg_match('/\A[A-Za-z0-9_]{0,24}\z/D', $prefix)) {
+            || !self::validPrefix($prefix)) {
             throw new AuthUnavailableException();
         }
         return [$pdo, $prefix];

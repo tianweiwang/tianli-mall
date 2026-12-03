@@ -48,12 +48,14 @@ final class M4csStatement extends PDOStatement
         return $rows;
     }
     public function rowCount(): int { return 0; }
+    public function closeCursor(): bool { return true; }
 }
 
 /** Answers only the combined-checkout reads; records every prepared statement. */
 final class M4csPdo extends PDO
 {
     public array $sql = [];
+    public array $probes = [];
     public int $tables = 2;
     public bool $member = true;
     public function __construct() {}
@@ -71,18 +73,33 @@ final class M4csPdo extends PDO
     {
         $this->sql[] = $query;
         $statement = (new ReflectionClass(M4csStatement::class))->newInstanceWithoutConstructor();
-        if (str_contains($query, 'information_schema')) {
-            $statement->rows = [['n' => (string)$this->tables]];
-        } elseif (str_contains($query, 'SELECT `root_order_id` FROM `eb_marketplace_combined_checkout_order`')) {
+        if (str_contains($query, 'SELECT `root_order_id` FROM `eb_marketplace_combined_checkout_order`')) {
             $statement->rows = $this->member ? [['root_order_id' => '41']] : [];
         } elseif (str_contains($query, 'SELECT g.uid,g.order_no,m.mer_id')) {
             $statement->rows = $this->member ? [['uid' => '7', 'order_no' => M4CS_GROUP, 'mer_id' => '3']] : [];
         }
         return $statement;
     }
+    /**
+     * Table probes: 2 = both tables readable, 0 = both missing (1146), 1 = only the first readable.
+     * Recorded apart from $sql so a probe never counts as a membership read.
+     */
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
+    {
+        $this->probes[] = $query;
+        $readable = match ($query) {
+            'SELECT 1 FROM `eb_marketplace_combined_checkout` LIMIT 0' => $this->tables >= 1,
+            'SELECT 1 FROM `eb_marketplace_combined_checkout_order` LIMIT 0' => $this->tables === 2,
+            default => throw new RuntimeException('UNEXPECTED_QUERY'),
+        };
+        if ($readable) return (new ReflectionClass(M4csStatement::class))->newInstanceWithoutConstructor();
+        $error = new PDOException('SQLSTATE[42S02]: Base table or view not found: 1146');
+        $error->errorInfo = ['42S02', 1146, 'Table does not exist'];
+        throw $error;
+    }
     public function reset(int $tables, bool $member): void
     {
-        [$this->sql, $this->tables, $this->member] = [[], $tables, $member];
+        [$this->sql, $this->probes, $this->tables, $this->member] = [[], [], $tables, $member];
     }
     /** Saved checkout rows read by number (detail/cancel) or by customer (listing). */
     public function readGroup(): bool
