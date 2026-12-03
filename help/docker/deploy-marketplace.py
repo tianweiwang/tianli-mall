@@ -2,7 +2,9 @@
 """Check a candidate against an initialized target; --apply explicitly starts it.
 
 Use an operator-approved fixed checker image. Do not change configuration or run
-migrations concurrently. Default check never starts candidate application code.
+migrations concurrently. Default check never starts candidate application code;
+it only runs the candidate's PHP binaries offline (-i / -tt) to read how they load
+the process environment.
 """
 import argparse
 import hashlib
@@ -28,11 +30,18 @@ DB_FIELDS = ('TYPE', 'DRIVER', 'HOSTNAME', 'DATABASE', 'USERNAME', 'PASSWORD', '
 # Process-level test-payment switches: Think Env reads the PHP_ form, $_ENV the bare form.
 PAYMENT_TEST_KEYS = ('PHP_MARKETPLACE_PAYMENT_TEST_ENABLED', 'MARKETPLACE_PAYMENT_TEST_ENABLED')
 # Process-level catalog settings the checker reads with think\Env, as PublicCatalogQuery does: the bare form
-# through $_ENV (EGPCS, pinned below), the PHP_ form as getenv() fallback. Both forms are forwarded.
+# through $_ENV (EGPCS: pinned for the checker, required of the candidate's FPM and CLI), the PHP_ form as
+# getenv() fallback. Both forms are forwarded.
 CATALOG_KEYS = ('PHP_MARKETPLACE_ENABLED', 'MARKETPLACE_ENABLED',
                 'PHP_MARKETPLACE_SELF_OPERATED_MER_ID', 'MARKETPLACE_SELF_OPERATED_MER_ID')
 ENV_KEYS = ({'APP_ENV', *PAYMENT_TEST_KEYS, *CATALOG_KEYS}
             | {prefix + field for prefix in ('DATABASE_', 'PHP_DATABASE_') for field in DB_FIELDS})
+PROBE_TMPFS = '/tmp:rw,nosuid,nodev,noexec,size=8m,mode=1777'
+# `php-fpm -tt` prints its effective configuration as NOTICE lines: "[name]" section heads, "\tkey = value" entries.
+VARIABLES_ORDER = re.compile(r'[EGPCSegpcs]+')
+FPM_NOTICE = re.compile(r'(?:\[[^\]]*\] )?NOTICE: ?(.*)')
+FPM_SECTION = re.compile(r'\[([^\]]+)\]')
+FPM_ENTRY = re.compile(r'\t([^\t=]+?) =(?: (.*))?')
 
 
 class Rejected(Exception):
@@ -253,6 +262,83 @@ def require_production_environment(environment):
         require(environment.get(key, 'false') == 'false', 'PRODUCTION_ENVIRONMENT_REQUIRED')
 
 
+def probe_image(docker, image_id, user, command):
+    """Run one fixed shell command from the candidate image: no network, mounts or added environment."""
+    container = None
+    ownership = 'probe-' + uuid.uuid4().hex
+    argv = [docker, 'create', '--pull=never', '--network=none', '--name', 'marketplace-' + ownership,
+            '--label', 'marketplace.pre-up.owner=' + ownership, '--read-only', '--cap-drop=ALL',
+            '--security-opt=no-new-privileges:true', '--tmpfs', PROBE_TMPFS]
+    if user is not None:
+        argv += ['--user', user]
+    try:
+        container = invoke(argv + ['--entrypoint', '/bin/sh', image_id, '-c', command], limit=1024).decode().strip()
+        require(CONTAINER_ID.fullmatch(container))
+        return invoke([docker, 'start', '--attach', container], limit=1024 * 1024).decode('utf-8', 'replace')
+    finally:
+        if container is not None and CONTAINER_ID.fullmatch(container):
+            cleanup_container(docker, container, image_id, ownership)
+
+
+def phpinfo_value(text, name):
+    values = [line[len(name) + 4:] for line in text.splitlines() if line.startswith(name + ' => ')]
+    require(len(values) == 1, 'PRODUCTION_ENVIRONMENT_REQUIRED')
+    return values[0]
+
+
+def fills_env(order):
+    """PHP registers $_ENV only when variables_order contains E; phpinfo prints an empty one as "no value"."""
+    return VARIABLES_ORDER.fullmatch(order) is not None and 'E' in order.upper()
+
+
+def fpm_pools(dump):
+    """Parse `php-fpm -tt` output into {pool: {key: {values}}}; any line it cannot place fails closed."""
+    pools, current = {}, None
+    for line in dump.splitlines():
+        if not line.strip():
+            continue
+        notice = FPM_NOTICE.fullmatch(line)
+        require(notice, 'PRODUCTION_ENVIRONMENT_REQUIRED')
+        body = notice.group(1)
+        if not body.strip() or (body.startswith('configuration file ') and body.endswith(' test is successful')):
+            continue
+        section = FPM_SECTION.fullmatch(body)
+        if section:
+            current = pools.setdefault(section.group(1), {})
+            continue
+        entry = FPM_ENTRY.fullmatch(body)
+        require(entry and current is not None, 'PRODUCTION_ENVIRONMENT_REQUIRED')
+        current.setdefault(entry.group(1), set()).add(entry.group(2) or '')
+    pools.pop('global', None)
+    return pools
+
+
+def require_candidate_reads_environment(docker, image_id):
+    """The candidate's PHP must see the process environment the checker saw.
+
+    The application reads bare MARKETPLACE_* / DATABASE_* keys through $_ENV, which PHP fills only when
+    variables_order contains E; the checker pins EGPCS, so a candidate on php.ini-production (GPCS) would
+    pass the check and then ignore those values. PHP-FPM workers additionally need clear_env = no and no
+    env[...] replacing a checked key. Supervisor starts the FPM master as the image user (probed the same
+    way) and the CLI workers as www-data. Command-line -d flags in Supervisor are image-owned and reviewed.
+    """
+    reason = 'PRODUCTION_ENVIRONMENT_REQUIRED'
+    for user, command, api in ((None, 'exec php-fpm -i', 'FPM/FastCGI'),
+                               ('33:33', 'exec php -i', 'Command Line Interface')):
+        info = probe_image(docker, image_id, user, command)
+        require(phpinfo_value(info, 'Server API') == api, reason)
+        orders = phpinfo_value(info, 'variables_order').split(' => ')
+        require(len(orders) == 2 and all(fills_env(order) for order in orders), reason)
+    pools = fpm_pools(probe_image(docker, image_id, None, 'exec php-fpm -tt 2>&1'))
+    require(pools, reason)
+    for settings in pools.values():
+        require(settings.get('clear_env') == {'no'}, reason)
+        for key in ('php_value[variables_order]', 'php_admin_value[variables_order]'):
+            require(all(fills_env(value) for value in settings.get(key, ())), reason)
+        require(not any(key.startswith('env[') and key.endswith(']') and key[4:-1] in ENV_KEYS for key in settings),
+                reason)
+
+
 def manifest_from_image(docker, image_id):
     container = None
     ownership = 'manifest-' + uuid.uuid4().hex
@@ -457,6 +543,8 @@ def main():
         environment = effective_environment(php, inputs[2])
         # Before any container (and so any database connection) starts.
         require_production_environment(environment)
+        # The candidate's own FPM / CLI must fill $_ENV as the checker does; probes run offline.
+        require_candidate_reads_environment(args.docker, php['Id'])
         manifest = manifest_from_image(args.docker, php['Id'])
         result = check_target(args, manifest, inputs, environment)
         mode = 'CHECKED'

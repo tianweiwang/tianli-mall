@@ -5,7 +5,10 @@ Pure unit test of help/docker/deploy-marketplace.py: no Docker, network, databas
 directory. The release path must stop before the checker container (and therefore before any database
 connection) when APP_ENV is not production or a test-payment switch is set in the process environment.
 The PHP service may not mount over, or redirect, image-owned PHP / PHP-FPM / Supervisor configuration:
-a pool file with env[APP_ENV] (the image's docker.conf sets clear_env = no) would replace the checked value.
+a pool file with env[APP_ENV] would replace the checked value. The candidate image itself is probed offline
+(fake Docker here): its FPM and CLI must keep E in variables_order and every FPM pool must keep clear_env = no
+without env[...] for a checked key, otherwise the bare MARKETPLACE_* / DATABASE_* values the checker read
+would never reach the application.
 """
 import contextlib
 import importlib.util
@@ -14,6 +17,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import uuid
 
 ROOT = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location('deploy_marketplace', ROOT / 'help/docker/deploy-marketplace.py')
@@ -111,9 +115,85 @@ def mounted(target, kind='bind'):
     return lambda volumes: [*volumes, {'type': kind, 'source': str(ROOT), 'target': target}]
 
 
-def run_main(service_environment, image_environment=()):
+FPM_INFO, CLI_INFO, FPM_DUMP = 'exec php-fpm -i', 'exec php -i', 'exec php-fpm -tt 2>&1'
+STAMP = '[03-Dec-2026 12:24:59] NOTICE: '
+
+
+def info(api, order='EGPCS', master=None):
+    """phpinfo() text as `php -i` / `php-fpm -i` print it, with the look-alike SAPI line."""
+    return ('phpinfo()\nPHP Version => 8.2.30\n\nSystem => Linux\nServer API => ' + api + '\n'
+            'Server API (SAPI) Abstraction Layer => something else\n\nCore\n\n'
+            'variables_order => ' + order + ' => ' + (order if master is None else master) + '\n'
+            'zend.enable_gc => On => On\n')
+
+
+def dump(*pools, before=()):
+    """`php-fpm -tt 2>&1`: every NOTICE line twice, blank NOTICE between sections, success line last."""
+    body = [*before, '[global]', '\tpid = undefined', '\terror_log = /proc/self/fd/2', ' ']
+    for name, entries in pools:
+        body += ['[' + name + ']', *entries, ' ']
+    lines = [STAMP + line for line in body for _ in (0, 1)]
+    success = STAMP + 'configuration file /usr/local/etc/php-fpm.conf test is successful'
+    return '\n'.join([*lines, success, '', success, '']) + '\n'
+
+
+def pool(*extra, clear_env='no'):
+    return ('www', ['\tuser = www-data', '\tlisten = 9000', '\tclear_env = ' + clear_env, *extra,
+                    '\tsecurity.limit_extensions = .php .phar'])
+
+
+def outputs(**changes):
+    value = {FPM_INFO: info('FPM/FastCGI'), CLI_INFO: info('Command Line Interface'), FPM_DUMP: dump(pool())}
+    names = {'fpm': FPM_INFO, 'cli': CLI_INFO, 'tt': FPM_DUMP}
+    value.update({names[key]: text for key, text in changes.items()})
+    return value
+
+
+class FakeDocker:
+    """create / start --attach / container inspect / rm for the offline probes; anything else fails."""
+
+    def __init__(self, texts):
+        self.texts, self.created, self.started, self.removed = texts, {}, [], []
+
+    def __call__(self, argv, **_):
+        if argv[1] == 'create':
+            container = uuid.uuid4().hex * 2
+            ownership = argv[argv.index('--label') + 1].split('=', 1)[1]
+            self.created[container] = (argv, ownership)
+            return (container + '\n').encode()
+        if argv[1:3] == ['start', '--attach'] and len(argv) == 4:
+            self.started.append(argv[3])
+            return self.texts[self.created[argv[3]][0][-1]].encode()
+        if argv[1:3] == ['container', 'inspect']:
+            create, ownership = self.created[argv[3]]
+            return json.dumps([{'Id': argv[3], 'Image': create[create.index('--entrypoint') + 2],
+                                'Config': {'Labels': {'marketplace.pre-up.owner': ownership}},
+                                'State': {'Status': 'exited', 'Running': False, 'Paused': False,
+                                          'Restarting': False}}]).encode()
+        if argv[1:3] == ['rm', '-v'] and len(argv) == 4:
+            self.removed.append(argv[3])
+            return b''
+        raise AssertionError('UNEXPECTED_DOCKER_CALL')
+
+
+def probe(texts):
+    """Run the candidate configuration probe against fake Docker; return (reason or None, fake)."""
+    fake = FakeDocker(texts)
+    original = deploy.invoke
+    deploy.invoke = fake
+    try:
+        deploy.require_candidate_reads_environment('docker-fake', 'sha256:' + 'a' * 64)
+    except deploy.Rejected as error:
+        return error.reason, fake
+    finally:
+        deploy.invoke = original
+    return None, fake
+
+
+def run_main(service_environment, image_environment=(), texts=None):
     """Drive main() with every Docker touchpoint replaced; record whether the checker would start."""
     calls = []
+    fake = FakeDocker(outputs() if texts is None else texts)
     fake_php = {'Id': 'sha256:' + 'a' * 64, **image(*image_environment)}
     fake_nginx = {'Id': 'sha256:' + 'b' * 64}
     checker = 'sha256:' + 'c' * 64
@@ -135,7 +215,9 @@ def run_main(service_environment, image_environment=()):
         env_file.write_text('', encoding='utf-8')
         argv = sys.argv
         output = io.StringIO()
+        original_invoke = deploy.invoke
         try:
+            deploy.invoke = fake
             for name, value in replaced.items():
                 setattr(deploy, name, value)
             sys.argv = ['deploy-marketplace.py', '--compose-file', str(compose_file), '--env-file', str(env_file),
@@ -144,9 +226,10 @@ def run_main(service_environment, image_environment=()):
                 code = deploy.main()
         finally:
             sys.argv = argv
+            deploy.invoke = original_invoke
             for name, value in original.items():
                 setattr(deploy, name, value)
-    return code, json.loads(output.getvalue()), calls
+    return code, json.loads(output.getvalue()), calls, fake
 
 
 try:
@@ -241,17 +324,71 @@ try:
         expect(inputs(service={'environment': {'APP_ENV': 'production', key: '/tmp'}}) == reason,
                'CONFIG_REDIRECT_REJECTED:' + key)
 
+    # The candidate's own PHP must fill $_ENV, or the bare keys the checker read never reach the application.
+    found, fake = probe(outputs())
+    expect(found is None, 'PROBE_SHIPPED_IMAGE_ACCEPTED')
+    expect(len(fake.created) == 3 and sorted(fake.started) == sorted(fake.created), 'PROBE_RUNS_THREE_BINARIES')
+    expect(sorted(fake.removed) == sorted(fake.created), 'PROBE_REMOVES_EVERY_CONTAINER')
+    for argv, _ in fake.created.values():
+        expect(argv[argv.index('--entrypoint') + 1:argv.index('--entrypoint') + 3] == ['/bin/sh', 'sha256:' + 'a' * 64]
+               and argv[-2] == '-c', 'PROBE_RUNS_IMAGE_SHELL:' + argv[-1])
+        for flag in ('--pull=never', '--network=none', '--read-only', '--cap-drop=ALL',
+                     '--security-opt=no-new-privileges:true'):
+            expect(flag in argv, 'PROBE_FLAG:' + flag + ':' + argv[-1])
+        expect(paired(argv, '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=8m,mode=1777'), 'PROBE_SCRATCH:' + argv[-1])
+        expect(not any(flag in argv for flag in ('-e', '--env', '--env-file', '--mount', '-v', '--volume', '--network')),
+               'PROBE_NO_ENV_OR_MOUNTS:' + argv[-1])
+    commands = {argv[-1]: argv for argv, _ in fake.created.values()}
+    expect(set(commands) == {FPM_INFO, CLI_INFO, FPM_DUMP}, 'PROBE_COMMANDS')
+    # Supervisor starts the FPM master as the image user and the CLI workers as www-data.
+    expect(paired(commands[CLI_INFO], '--user', '33:33'), 'PROBE_CLI_AS_WWW_DATA')
+    expect('--user' not in commands[FPM_INFO] and '--user' not in commands[FPM_DUMP], 'PROBE_FPM_AS_IMAGE_USER')
+    expect(probe(outputs(fpm=info('FPM/FastCGI', 'egpcs')))[0] is None, 'PROBE_LOWERCASE_E_ACCEPTED')
+    expect(probe(outputs(tt=dump(pool('\tphp_admin_value[variables_order] = EGPCS', '\tenv[TZ] = UTC'))))[0] is None,
+           'PROBE_POOL_E_AND_OTHER_ENV_ACCEPTED')
+    for label, texts in (
+            ('FPM_GPCS', outputs(fpm=info('FPM/FastCGI', 'GPCS'))),
+            ('FPM_MASTER_GPCS', outputs(fpm=info('FPM/FastCGI', 'EGPCS', 'GPCS'))),
+            ('CLI_GPCS', outputs(cli=info('Command Line Interface', 'GPCS'))),
+            ('CLI_NO_VALUE', outputs(cli=info('Command Line Interface', 'no value'))),
+            ('FPM_WRONG_SAPI', outputs(fpm=info('Command Line Interface'))),
+            ('CLI_WRONG_SAPI', outputs(cli=info('FPM/FastCGI'))),
+            ('FPM_ORDER_MISSING', outputs(fpm='phpinfo()\nServer API => FPM/FastCGI\n')),
+            ('CLI_ORDER_TWICE', outputs(cli=info('Command Line Interface') + 'variables_order => GPCS => GPCS\n')),
+            ('POOL_ADMIN_GPCS', outputs(tt=dump(pool('\tphp_admin_value[variables_order] = GPCS')))),
+            ('POOL_VALUE_GPCS', outputs(tt=dump(pool('\tphp_value[variables_order] = GPCS')))),
+            ('POOL_CLEAR_ENV', outputs(tt=dump(pool(clear_env='yes')))),
+            ('POOL_CLEAR_ENV_MISSING', outputs(tt=dump(('www', ['\tuser = www-data'])))),
+            ('SECOND_POOL_CLEAR_ENV', outputs(tt=dump(pool(), ('admin', ['\tclear_env = yes'])))),
+            ('POOL_ENV_APP_ENV', outputs(tt=dump(pool('\tenv[APP_ENV] = testing')))),
+            ('POOL_ENV_MARKETPLACE', outputs(tt=dump(pool('\tenv[MARKETPLACE_ENABLED] = false')))),
+            ('POOL_ENV_DATABASE', outputs(tt=dump(pool('\tenv[DATABASE_HOSTNAME] = elsewhere')))),
+            ('NO_POOL', outputs(tt=dump())),
+            ('EMPTY_DUMP', outputs(tt='')),
+            ('ENTRY_BEFORE_SECTION', outputs(tt=dump(pool(), before=('\tclear_env = yes',)))),
+            ('UNKNOWN_LINE', outputs(tt='[03-Dec-2026 12:24:59] WARNING: [pool www] something\n' + dump(pool())))):
+        found, fake = probe(texts)
+        expect(found == reason, 'PROBE_REJECTED:' + label)
+        expect(sorted(fake.removed) == sorted(fake.created), 'PROBE_REJECTED_CLEANS_UP:' + label)
+
     # End to end through main(): rejection happens before the checker (and its database connection) starts.
-    code, receipt, calls = run_main({'APP_ENV': 'testing'})
+    code, receipt, calls, fake = run_main({'APP_ENV': 'testing'})
     expect(code == 2 and receipt == {'status': 'REJECTED', 'reason': reason, 'changes_may_have_occurred': False},
            'MAIN_REJECTS_TESTING')
     expect(not any(isinstance(call, tuple) for call in calls), 'MAIN_TESTING_NEVER_CHECKS_TARGET')
-    code, receipt, calls = run_main({'APP_ENV': 'production'}, ('PHP_MARKETPLACE_PAYMENT_TEST_ENABLED=true',))
+    expect(not fake.created, 'MAIN_TESTING_STARTS_NO_CONTAINER')
+    code, receipt, calls, fake = run_main({'APP_ENV': 'production'}, ('PHP_MARKETPLACE_PAYMENT_TEST_ENABLED=true',))
     expect(code == 2 and receipt.get('reason') == reason, 'MAIN_REJECTS_IMAGE_SWITCH')
     expect(not any(isinstance(call, tuple) for call in calls), 'MAIN_SWITCH_NEVER_CHECKS_TARGET')
-    code, receipt, calls = run_main({'APP_ENV': 'production'})
+    expect(not fake.created, 'MAIN_SWITCH_STARTS_NO_CONTAINER')
+    code, receipt, calls, fake = run_main({'APP_ENV': 'production'}, texts=outputs(fpm=info('FPM/FastCGI', 'GPCS')))
+    expect(code == 2 and receipt == {'status': 'REJECTED', 'reason': reason, 'changes_may_have_occurred': False},
+           'MAIN_REJECTS_CANDIDATE_WITHOUT_E')
+    expect(not calls, 'MAIN_CANDIDATE_WITHOUT_E_NEVER_CHECKS_TARGET')
+    code, receipt, calls, fake = run_main({'APP_ENV': 'production'})
     expect(code == 0 and receipt.get('status') == 'CHECKED', 'MAIN_PRODUCTION_CHECKED')
     expect(('check', {'APP_ENV': 'production'}) in calls, 'MAIN_PRODUCTION_REACHES_CHECKER')
+    expect(len(fake.created) == 3 and calls[0] == 'manifest', 'MAIN_PROBES_BEFORE_MANIFEST')
 
     print(json.dumps({'status': 'PASS', 'assertions': assertions, 'checker_image_run': 'NOT RUN'}))
 except Exception as error:
