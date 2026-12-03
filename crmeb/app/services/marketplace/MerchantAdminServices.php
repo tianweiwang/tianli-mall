@@ -324,24 +324,26 @@ final class MerchantAdminServices
             }
         }
         $eligibilityChanges = array_intersect(array_keys($changes), ['review_status', 'security_locked']) !== [];
-        $protectedIds = $eligibilityChanges ? $this->employees->idsForPlatformMerchant($scope) : [];
-        return AccountChangeGuard::runMany(self::APP, $protectedIds,
-            function () use ($scope, $permission, $merId, $before, $changes, $eligibilityChanges, $protectedIds): array {
+        // Every business refusal happens before any session enters change protection.
+        return AccountChangeGuard::runManyAfterValidation(self::APP,
+            function () use ($scope, $permission, $before, $eligibilityChanges): array {
+                // All target writers take this same merchant row first.
+                $current = $this->merchants->findForPlatform($scope, true);
+                $this->access->authorizeScope($scope, $permission);
+                if ($current === null || $current !== $before) {
+                    throw new AuthUnavailableException();
+                }
+                if ($permission === self::FLAGS && $current['closed_at'] !== null) {
+                    throw new HttpException(422, '商家已关闭，不能修改经营开关');
+                }
+                // Read under lock: the protected set is exactly the merchant's current employees.
+                $ids = $eligibilityChanges ? $this->employees->idsForPlatformMerchant($scope, true) : [];
+                return ['ids' => $ids, 'value' => ['current' => $current, 'ids' => $ids]];
+            },
+            function (array $prepared) use ($scope, $permission, $merId, $changes): array {
                 return MerchantManagementInput::write(
-                    function () use ($scope, $permission, $merId, $before, $changes, $eligibilityChanges, $protectedIds): array {
-                        // All target writers take this same merchant row first.
-                        $current = $this->merchants->findForPlatform($scope, true);
-                        $this->access->authorizeScope($scope, $permission);
-                        if ($current === null || $current !== $before) {
-                            throw new AuthUnavailableException();
-                        }
-                        if ($permission === self::FLAGS && $current['closed_at'] !== null) {
-                            throw new HttpException(422, '商家已关闭，不能修改经营开关');
-                        }
-                        if ($eligibilityChanges
-                            && $this->employees->idsForPlatformMerchant($scope, true) !== $protectedIds) {
-                            throw new AuthUnavailableException();
-                        }
+                    function () use ($scope, $permission, $merId, $changes, $prepared): array {
+                        $current = $prepared['current'];
                         $after = $current;
                         if ($changes !== []) {
                             $now = time();
@@ -360,7 +362,7 @@ final class MerchantAdminServices
                         $this->audit->record('admin', $scope->adminId, $merId, $permission,
                             'merchant', (string)$merId, 'success', [
                                 'changed_fields' => array_keys($changes),
-                                'protected_employee_count' => count($protectedIds),
+                                'protected_employee_count' => count($prepared['ids']),
                             ]);
                         return $after;
                     }

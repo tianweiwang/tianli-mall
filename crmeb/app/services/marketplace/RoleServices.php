@@ -95,8 +95,8 @@ final class RoleServices
                 $requested['permissions'] = MerchantManagementInput::permissions($body['permissions']);
             }
 
-            // This read determines the exact protected set; it cannot authorize
-            // a write or replace the transaction's fresh actor/role checks.
+            // This unlocked read only computes the requested changes. The protected
+            // set and every authorization check are re-read under the locks below.
             $before = $this->roles->findForManagement($ctx, $roleId);
             if ($before === null) {
                 throw new MerchantNotFoundException();
@@ -111,47 +111,48 @@ final class RoleServices
             if ($permissionsChanged) {
                 $changes['permissions'] = $requested['permissions'];
             }
-            $protectedIds = $permissionsChanged ? $this->employees->idsForRole($ctx, $roleId) : [];
-
-            return AccountChangeGuard::runMany(self::APP, $protectedIds,
-                function () use ($ctx, $roleId, $before, $changes, $permissionsChanged, $protectedIds): array {
+            // Every business refusal happens before any session enters change protection.
+            return AccountChangeGuard::runManyAfterValidation(self::APP,
+                function () use ($ctx, $roleId, $before, $changes, $permissionsChanged): array {
                     // A protected actor is checked from current Db, not by
                     // attempting to authenticate the now-blocked old session.
                     $this->authentication->authorizeAction($ctx, self::PERMISSION, true);
-                    return MerchantManagementInput::write(
-                        function () use ($ctx, $roleId, $before, $changes, $permissionsChanged, $protectedIds): array {
-                            $current = $this->roles->findForManagement($ctx, $roleId, true);
-                            if ($current === null || $current !== $before) {
-                                throw new AuthUnavailableException();
-                            }
-                            if ($permissionsChanged
-                                && $this->employees->idsForRole($ctx, $roleId, true) !== $protectedIds) {
-                                throw new AuthUnavailableException();
-                            }
-                            if ($changes === []) {
-                                // Retain the exact old data, timestamps and versions.
-                                return $current;
-                            }
-                            if (isset($changes['name'])
-                                && $this->roles->nameExists($ctx, $changes['name'], $roleId)) {
-                                throw new HttpException(422, '角色名称已存在', null, [], 422);
-                            }
-                            $now = time();
-                            $affected = $this->roles->updateForManagement($ctx, $roleId, $changes, $now);
-                            if ($affected < 0 || $affected > 1) {
-                                throw new AuthUnavailableException();
-                            }
-                            $after = $this->roles->findForManagement($ctx, $roleId);
-                            $expected = array_replace($current, $changes, ['update_time' => $now]);
-                            // Observed state determines success, including a
-                            // legitimate zero affected-row driver result.
-                            if ($after === null || $after !== $expected) {
-                                throw new AuthUnavailableException();
-                            }
-                            self::assertStoredPermissions($after);
-                            return $after;
+                    $current = $this->roles->findForManagement($ctx, $roleId, true);
+                    if ($current === null || $current !== $before) {
+                        throw new AuthUnavailableException();
+                    }
+                    if ($changes === []) {
+                        // Retain the exact old data, timestamps and versions.
+                        return ['ids' => [], 'value' => $current];
+                    }
+                    if (isset($changes['name'])
+                        && $this->roles->nameExists($ctx, $changes['name'], $roleId)) {
+                        throw new HttpException(422, '角色名称已存在', null, [], 422);
+                    }
+                    // Read under lock: the protected set is exactly the role's current employees.
+                    $ids = $permissionsChanged ? $this->employees->idsForRole($ctx, $roleId, true) : [];
+                    return ['ids' => $ids, 'value' => $current];
+                },
+                function (array $current) use ($ctx, $roleId, $changes): array {
+                    return MerchantManagementInput::write(function () use ($ctx, $roleId, $current, $changes): array {
+                        if ($changes === []) {
+                            return $current;
                         }
-                    );
+                        $now = time();
+                        $affected = $this->roles->updateForManagement($ctx, $roleId, $changes, $now);
+                        if ($affected < 0 || $affected > 1) {
+                            throw new AuthUnavailableException();
+                        }
+                        $after = $this->roles->findForManagement($ctx, $roleId);
+                        $expected = array_replace($current, $changes, ['update_time' => $now]);
+                        // Observed state determines success, including a
+                        // legitimate zero affected-row driver result.
+                        if ($after === null || $after !== $expected) {
+                            throw new AuthUnavailableException();
+                        }
+                        self::assertStoredPermissions($after);
+                        return $after;
+                    });
                 }
             );
         } catch (AuthException|HttpException $error) {

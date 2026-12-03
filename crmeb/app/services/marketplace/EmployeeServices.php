@@ -151,19 +151,17 @@ final class EmployeeServices
         }
         $protected = array_intersect(array_keys($changes), ['account', 'role_id', 'status']) !== []
             ? [$employeeId] : [];
-        return AccountChangeGuard::runMany(self::APP, $protected, function () use ($ctx, $employeeId, $before, $changes): array {
-            return MerchantManagementInput::write(function () use ($ctx, $employeeId, $before, $changes): array {
+        // Every business refusal happens before any session enters change protection.
+        return AccountChangeGuard::runManyAfterValidation(self::APP,
+            function () use ($ctx, $employeeId, $before, $changes, $protected): array {
                 $this->auth->authorizeAction($ctx, self::PERMISSION, true);
                 $current = $this->employees->findForManagement($ctx, $employeeId, true);
-                if ($current === null) {
-                    throw new AuthUnavailableException();
-                }
-                if ($current !== $before) {
+                if ($current === null || $current !== $before) {
                     // Do not enlarge a precomputed protection set or retry writes.
                     throw new AuthUnavailableException();
                 }
                 if ($changes === []) {
-                    return $current;
+                    return ['ids' => [], 'value' => $current];
                 }
                 if (array_key_exists('role_id', $changes)
                     && $this->roles->findForManagement($ctx, $changes['role_id'], true) === null) {
@@ -173,18 +171,25 @@ final class EmployeeServices
                     && $this->employees->accountExists($changes['account'], $employeeId)) {
                     throw self::invalidInput();
                 }
-                $now = time();
-                $affected = $this->employees->updateForManagement($ctx, $employeeId, $changes, $now);
-                if ($affected < 0 || $affected > 1) {
-                    throw new AuthUnavailableException();
-                }
-                $result = $this->employees->findForManagement($ctx, $employeeId);
-                if ($result === null || $result !== array_replace($current, $changes, ['update_time' => $now])) {
-                    throw new AuthUnavailableException();
-                }
-                return $result;
+                return ['ids' => $protected, 'value' => $current];
+            },
+            function (array $current) use ($ctx, $employeeId, $changes): array {
+                return MerchantManagementInput::write(function () use ($ctx, $employeeId, $current, $changes): array {
+                    if ($changes === []) {
+                        return $current;
+                    }
+                    $now = time();
+                    $affected = $this->employees->updateForManagement($ctx, $employeeId, $changes, $now);
+                    if ($affected < 0 || $affected > 1) {
+                        throw new AuthUnavailableException();
+                    }
+                    $result = $this->employees->findForManagement($ctx, $employeeId);
+                    if ($result === null || $result !== array_replace($current, $changes, ['update_time' => $now])) {
+                        throw new AuthUnavailableException();
+                    }
+                    return $result;
+                });
             });
-        });
     }
 
     private static function account(mixed $value): string
