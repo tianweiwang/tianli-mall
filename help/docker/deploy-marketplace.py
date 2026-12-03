@@ -146,7 +146,10 @@ def target_inputs(args, compose):
     service = compose['services'][args.php_service]
     require(not any(service.get(key) for key in ('network_mode', 'configs', 'secrets', 'extra_hosts', 'dns', 'dns_search', 'dns_opt')))
     # The image's entrypoint runs the startup check and Supervisor starts php-fpm with image-owned configuration.
-    require(not any(service.get(key) for key in ('entrypoint', 'command')), 'PRODUCTION_ENVIRONMENT_REQUIRED')
+    # Only an absent or null key keeps them; [] or '' is an explicit override that drops them.
+    require(all(service.get(key) is None for key in ('entrypoint', 'command')), 'PRODUCTION_ENVIRONMENT_REQUIRED')
+    # Inherited mounts bypass the target whitelist below.
+    require(not service.get('volumes_from'), 'PRODUCTION_ENVIRONMENT_REQUIRED')
     mounts = service.get('volumes', [])
     require(isinstance(mounts, list) and all(isinstance(item, dict) for item in mounts))
     tmpfs = service.get('tmpfs', [])

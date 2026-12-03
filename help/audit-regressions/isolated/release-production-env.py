@@ -208,6 +208,16 @@ try:
         expect(inputs(tmpfs=[target]) is not None, 'CONFIG_TMPFS_REJECTED:' + target)
     for key, value in (('entrypoint', ['php-fpm', '-d', 'variables_order=EGPCS']), ('command', ['php-fpm', '-y', '/tmp/fpm.conf'])):
         expect(inputs(service={key: value}) == reason, 'START_OVERRIDE_REJECTED:' + key)
+    # Only an absent or null start key keeps the image's runtime-entrypoint and Supervisor command; an empty
+    # list or string is an explicit override that drops them.
+    for key in ('entrypoint', 'command'):
+        expect(inputs(service={key: None}) is None, 'START_NULL_ACCEPTED:' + key)
+        for value in ([], ''):
+            expect(inputs(service={key: value}) == reason, 'START_EMPTY_REJECTED:' + key + '=' + repr(value))
+    # volumes_from inherits another container's mounts, which the target whitelist never sees.
+    for value in (['legacy'], ['container:x'], ['legacy:ro']):
+        expect(inputs(service={'volumes_from': value}) == reason, 'VOLUMES_FROM_REJECTED:' + value[0])
+    expect(inputs(service={'volumes_from': []}) is None, 'EMPTY_VOLUMES_FROM_ACCEPTED')
     for key in ('PHPRC', 'PHP_INI_SCAN_DIR', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT'):
         expect(inputs(service={'environment': {'APP_ENV': 'production', key: '/tmp'}}) == reason,
                'CONFIG_REDIRECT_REJECTED:' + key)
