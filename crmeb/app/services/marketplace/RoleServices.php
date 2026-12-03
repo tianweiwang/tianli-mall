@@ -125,9 +125,17 @@ final class RoleServices
                         // Retain the exact old data, timestamps and versions.
                         return ['ids' => [], 'value' => $current];
                     }
-                    if (isset($changes['name'])
-                        && $this->roles->nameExists($ctx, $changes['name'], $roleId)) {
-                        throw new HttpException(422, '角色名称已存在', null, [], 422);
+                    if (isset($changes['name'])) {
+                        if ($this->roles->nameExists($ctx, $changes['name'], $roleId)) {
+                            throw new HttpException(422, '角色名称已存在', null, [], 422);
+                        }
+                        // A concurrent rename to the same free name passes the probe above; the unique index
+                        // refuses one claim here (422), before the role's employees are protected.
+                        $claimed = MerchantManagementInput::write(fn (): int
+                            => $this->roles->claimName($ctx, $roleId, $changes['name']));
+                        if ($claimed !== 1) {
+                            throw new AuthUnavailableException();
+                        }
                     }
                     // Read under lock: the protected set is exactly the role's current employees.
                     $ids = $permissionsChanged ? $this->employees->idsForRole($ctx, $roleId, true) : [];

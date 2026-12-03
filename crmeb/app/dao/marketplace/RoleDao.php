@@ -89,6 +89,22 @@ final class RoleDao
         return $query->value('id') !== null;
     }
 
+    /**
+     * Writes only the new name inside the caller's transaction, so uq_mer_role_name settles a concurrent
+     * rename before the role's employees are protected. The full update follows later.
+     */
+    public function claimName(MerchantContext $ctx, int $roleId, string $name): int
+    {
+        self::assertPositive($roleId);
+        if ($name === '') {
+            throw new InvalidArgumentException('Invalid role name');
+        }
+        $query = (new Role())->db()->where('id', '=', $roleId);
+        $query = MerchantScope::apply($query, $ctx);
+        self::assertTransaction($query);
+        return $query->update(['name' => $name]);
+    }
+
     public function createForMerchant(MerchantContext $ctx, string $name, array $permissions, int $now): int
     {
         if ($name === '') {

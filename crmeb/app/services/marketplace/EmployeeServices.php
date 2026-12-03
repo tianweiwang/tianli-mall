@@ -167,9 +167,17 @@ final class EmployeeServices
                     && $this->roles->findForManagement($ctx, $changes['role_id'], true) === null) {
                     throw new MerchantNotFoundException();
                 }
-                if (array_key_exists('account', $changes)
-                    && $this->employees->accountExists($changes['account'], $employeeId)) {
-                    throw self::invalidInput();
+                if (array_key_exists('account', $changes)) {
+                    if ($this->employees->accountExists($changes['account'], $employeeId)) {
+                        throw self::invalidInput();
+                    }
+                    // A concurrent rename to the same free account passes the probe above; the unique index
+                    // refuses one claim here (422), while no session is protected yet.
+                    $claimed = MerchantManagementInput::write(fn (): int
+                        => $this->employees->claimAccount($ctx, $employeeId, $changes['account']));
+                    if ($claimed !== 1) {
+                        throw new AuthUnavailableException();
+                    }
                 }
                 return ['ids' => $protected, 'value' => $current];
             },

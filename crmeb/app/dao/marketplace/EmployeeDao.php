@@ -148,6 +148,22 @@ final class EmployeeDao
         return (int) $query->count() > 0;
     }
 
+    /**
+     * Writes only the new account inside the caller's transaction, so uq_employee_account settles a concurrent
+     * rename while a refusal can still leave every session untouched. The full update follows later.
+     */
+    public function claimAccount(MerchantContext $ctx, int $employeeId, string $normalized): int
+    {
+        self::assertPositive($employeeId);
+        if ($normalized === '') {
+            throw new InvalidArgumentException('Invalid employee account');
+        }
+        $query = (new Employee())->db()->where('id', '=', $employeeId)->where('is_del', '=', 0);
+        $query = MerchantScope::apply($query, $ctx);
+        self::assertTransaction($query);
+        return $query->update(['account' => $normalized]);
+    }
+
     public function createForMerchant(MerchantContext $ctx, array $validatedFields, int $now): int
     {
         self::assertTimestamp($now);

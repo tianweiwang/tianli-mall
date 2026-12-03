@@ -15,6 +15,14 @@ declare(strict_types=1);
 namespace app\dao\marketplace {
     function m1ac_event(string $event): void { $GLOBALS['m1ac_events'][] = $event; }
 
+    /** What MySQL raises when a unique index refuses a write (ER_DUP_ENTRY). */
+    function m1ac_duplicate(): \PDOException
+    {
+        $error = new \PDOException('Duplicate entry');
+        $error->errorInfo = ['23000', 1062, 'Duplicate entry'];
+        return $error;
+    }
+
     final class EmployeeDao
     {
         public array $rows = [];
@@ -23,6 +31,8 @@ namespace app\dao\marketplace {
         public array $merchantIds = [];
         /** Applied right after the first unlocked read, to simulate a concurrent writer. */
         public ?array $driftAfterRead = null;
+        /** Committed by a concurrent transaction after this one's probe: invisible to accountExists, refused by uq_employee_account. */
+        public ?string $raceAccount = null;
 
         public function findForManagement($ctx, int $id, bool $lock = false): ?array
         {
@@ -39,8 +49,16 @@ namespace app\dao\marketplace {
             m1ac_event('account_exists');
             return in_array($account, $this->taken, true);
         }
+        public function claimAccount($ctx, int $id, string $account): int
+        {
+            m1ac_event('account_claim');
+            if ($account === $this->raceAccount) throw m1ac_duplicate();
+            $this->rows[$id]['account'] = $account;
+            return 1;
+        }
         public function updateForManagement($ctx, int $id, array $changes, int $now): int
         {
+            if (($changes['account'] ?? null) === $this->raceAccount && $this->raceAccount !== null) throw m1ac_duplicate();
             m1ac_event('employee_update');
             $this->rows[$id] = array_replace($this->rows[$id], $changes, ['update_time'=>$now]);
             return 1;
@@ -61,6 +79,8 @@ namespace app\dao\marketplace {
     {
         public array $rows = [];
         public array $names = [];
+        /** Committed by a concurrent transaction after this one's probe: refused by uq_mer_role_name. */
+        public ?string $raceName = null;
         public function findForManagement($ctx, int $id, bool $lock = false): ?array
         {
             m1ac_event($lock ? 'role_read_lock' : 'role_read');
@@ -71,8 +91,16 @@ namespace app\dao\marketplace {
             m1ac_event('role_name_exists');
             return in_array($name, $this->names, true);
         }
+        public function claimName($ctx, int $id, string $name): int
+        {
+            m1ac_event('role_name_claim');
+            if ($name === $this->raceName) throw m1ac_duplicate();
+            $this->rows[$id]['name'] = $name;
+            return 1;
+        }
         public function updateForManagement($ctx, int $id, array $changes, int $now): int
         {
+            if (($changes['name'] ?? null) === $this->raceName && $this->raceName !== null) throw m1ac_duplicate();
             m1ac_event('role_update');
             $this->rows[$id] = array_replace($this->rows[$id], $changes, ['update_time'=>$now]);
             return 1;
@@ -302,8 +330,10 @@ namespace {
             $employees->taken = ['boss'];
             $employees->roleIds = [71, 72];
             $employees->driftAfterRead = null;
+            $employees->raceAccount = null;
             $roles->rows = [3=>$roleRow];
             $roles->names = ['店长'];
+            $roles->raceName = null;
             $auth->denyLocked = false;
         };
 
@@ -336,8 +366,20 @@ namespace {
         $reset();
         [$outcome, $events] = m1ac_run(fn () => $employeeService->update($ctx, 71, ['account'=>'Clerk2']));
         m1ac_expect($outcome === 'OK' && $employees->rows[71]['account'] === 'clerk2', 'EMPLOYEE_ACCOUNT_CHANGED');
-        m1ac_expect(m1ac_ordered($events, ['employee_read_lock', 'account_exists', 'protect:71', 'employee_update',
-            'commit', 'complete:71']), 'EMPLOYEE_PROTECT_AFTER_CHECKS_BEFORE_WRITE');
+        m1ac_expect(m1ac_ordered($events, ['employee_read_lock', 'account_exists', 'account_claim', 'protect:71',
+            'employee_update', 'commit', 'complete:71']), 'EMPLOYEE_PROTECT_AFTER_CHECKS_BEFORE_WRITE');
+
+        // Employee: two merchants rename to the same free account at once. Both probes see it free; the unique
+        // index refuses the later claim while it is still in preparation, so no session is protected.
+        $reset();
+        $employees->raceAccount = 'clerk3';
+        [$outcome, $events] = m1ac_run(fn () => $employeeService->update($ctx, 71, ['account'=>'clerk3']));
+        m1ac_expect($outcome === 'HTTP:422', 'EMPLOYEE_RACED_ACCOUNT_422');
+        m1ac_expect(m1ac_refused_cleanly($events) && !in_array('complete:71', $events, true),
+            'EMPLOYEE_RACED_ACCOUNT_NOT_PROTECTED');
+        m1ac_expect(m1ac_ordered($events, ['employee_read_lock', 'account_exists', 'account_claim', 'rollback']),
+            'EMPLOYEE_RACED_ACCOUNT_CLAIMED_IN_PREPARATION');
+        m1ac_expect($employees->rows[71]['account'] === 'clerk', 'EMPLOYEE_RACED_ACCOUNT_UNCHANGED');
 
         // Employee: a name-only change touches no session.
         $reset();
@@ -364,11 +406,24 @@ namespace {
         m1ac_expect(m1ac_ordered($events, ['role_read_lock', 'role_employees_lock', 'protect:71', 'protect:72',
             'role_update', 'commit', 'complete:71', 'complete:72']), 'ROLE_PROTECT_AFTER_CHECKS_BEFORE_WRITE');
 
+        // Role: rename plus permission change while a concurrent writer takes the same free name. The unique
+        // index refuses the claim before the role's employees are protected.
+        $reset();
+        $roles->raceName = '运营三组';
+        [$outcome, $events] = m1ac_run(fn () => $roleService->update($ctx, 3,
+            ['name'=>'运营三组', 'permissions'=>['merchant.profile.read']]));
+        m1ac_expect($outcome === 'HTTP:422' && m1ac_refused_cleanly($events), 'ROLE_RACED_NAME_NOT_PROTECTED');
+        m1ac_expect(m1ac_ordered($events, ['role_read_lock', 'role_name_exists', 'role_name_claim', 'rollback']),
+            'ROLE_RACED_NAME_CLAIMED_IN_PREPARATION');
+        m1ac_expect($roles->rows[3]['name'] === '运营', 'ROLE_RACED_NAME_UNCHANGED');
+
         // Role: a rename alone touches no session.
         $reset();
         [$outcome, $events] = m1ac_run(fn () => $roleService->update($ctx, 3, ['name'=>'运营二组']));
         m1ac_expect($outcome === 'OK' && !m1ac_protected($events) && $roles->rows[3]['name'] === '运营二组',
             'ROLE_RENAME_UNPROTECTED');
+        m1ac_expect(m1ac_ordered($events, ['role_name_exists', 'role_name_claim', 'role_update', 'commit']),
+            'ROLE_RENAME_CLAIMED_BEFORE_WRITE');
 
         // Platform merchant: switching flags on a closed merchant is refused before its employees are protected.
         $merchants = new MerchantDao();
