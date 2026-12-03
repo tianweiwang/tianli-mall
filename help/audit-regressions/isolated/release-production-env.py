@@ -120,10 +120,19 @@ FPM_INFO, CLI_INFO, FPM_DUMP = 'exec php-fpm -i', 'exec php -i', 'exec php-fpm -
 STAMP = '[03-Dec-2026 12:24:59] NOTICE: '
 
 
-def info(api, order='EGPCS', master=None):
-    """phpinfo() text as `php -i` / `php-fpm -i` print it, with the look-alike SAPI line."""
+SCAN_DIR = '/usr/local/etc/php/conf.d'
+
+
+def info(api, order='EGPCS', master=None, ini='(none)', scan=SCAN_DIR):
+    """phpinfo() text as `php -i` / `php-fpm -i` print it, with the look-alike SAPI line and the ini path block
+    of tianli/crmeb-php:acceptance (no php.ini, image conf.d); ini / scan None drops that line."""
+    paths = ['Configuration File (php.ini) Path => /usr/local/etc/php']
+    paths += [] if ini is None else ['Loaded Configuration File => ' + ini]
+    paths += [] if scan is None else ['Scan this dir for additional .ini files => ' + scan]
+    paths += ['Additional .ini files parsed => ' + SCAN_DIR + '/docker-fpm.ini,',
+              SCAN_DIR + '/docker-php-ext-sodium.ini', '']
     return ('phpinfo()\nPHP Version => 8.2.30\n\nSystem => Linux\nServer API => ' + api + '\n'
-            'Server API (SAPI) Abstraction Layer => something else\n\nCore\n\n'
+            'Server API (SAPI) Abstraction Layer => something else\n' + '\n'.join(paths) + '\nCore\n\n'
             'variables_order => ' + order + ' => ' + (order if master is None else master) + '\n'
             'zend.enable_gc => On => On\n')
 
@@ -362,7 +371,29 @@ try:
            'PROBE_POOL_ANY_ORDER_ACCEPTED')
     expect(probe(outputs(tt=dump(pool('\tphp_admin_value[variables_order] = EGPCS', '\tenv[TZ] = UTC'))))[0] is None,
            'PROBE_POOL_E_AND_OTHER_ENV_ACCEPTED')
+    # php.ini and conf.d must be image-owned: the probe runs without mounts, so an ini file under a mountable root
+    # is absent here yet loaded in production, where it could reset variables_order or prepend code.
+    for label, ini, scan in (('IMAGE_PHP_INI', '/usr/local/etc/php/php.ini', SCAN_DIR),
+                             ('NO_SCAN_DIR', '(none)', '(none)'),
+                             ('TWO_IMAGE_SCAN_DIRS', '(none)', SCAN_DIR + ':/etc/php/extra.d'),
+                             ('LOOKALIKE_ROOT', '/var/wwwx/php.ini', '/tmpx/conf.d:/privatex')):
+        expect(probe(outputs(fpm=info('FPM/FastCGI', ini=ini, scan=scan),
+                             cli=info('Command Line Interface', ini=ini, scan=scan)))[0] is None,
+               'PROBE_INI_ACCEPTED:' + label)
+    ini_cases = []
+    for path in ('/private/php.ini', '/run/application/php.ini', '/var/www/runtime/php.ini', '/var/www/php.ini',
+                 '/tmp/php.ini', 'php.ini', '/usr/local/etc/../../../private/php.ini', '/usr/local/etc//php.ini'):
+        ini_cases += [('FPM_INI:' + path, outputs(fpm=info('FPM/FastCGI', ini=path))),
+                      ('CLI_INI:' + path, outputs(cli=info('Command Line Interface', ini=path)))]
+    for path in ('/var/www/runtime/conf.d', '/run/application', '/run', '/tmp/x', '/var/tmp', '/var/www/public/uploads/x',
+                 '/var/www/.constant', '/var/www', '/', SCAN_DIR + ':/var/www/runtime', SCAN_DIR + ':', ':' + SCAN_DIR,
+                 'conf.d', SCAN_DIR + '/../../../../../private'):
+        ini_cases += [('FPM_SCAN:' + path, outputs(fpm=info('FPM/FastCGI', scan=path))),
+                      ('CLI_SCAN:' + path, outputs(cli=info('Command Line Interface', scan=path)))]
+    ini_cases += [('FPM_INI_LINE_MISSING', outputs(fpm=info('FPM/FastCGI', ini=None))),
+                  ('CLI_SCAN_LINE_MISSING', outputs(cli=info('Command Line Interface', scan=None)))]
     for label, texts in (
+            *ini_cases,
             ('FPM_GPCS', outputs(fpm=info('FPM/FastCGI', 'GPCS'))),
             ('FPM_MASTER_GPCS', outputs(fpm=info('FPM/FastCGI', 'EGPCS', 'GPCS'))),
             ('FPM_EPCS', outputs(fpm=info('FPM/FastCGI', 'EPCS'))),
@@ -415,6 +446,21 @@ try:
     expect(code == 0 and receipt.get('status') == 'CHECKED', 'MAIN_PRODUCTION_CHECKED')
     expect(('check', {'APP_ENV': 'production'}) in calls, 'MAIN_PRODUCTION_REACHES_CHECKER')
     expect(len(fake.created) == 3 and calls[0] == 'manifest', 'MAIN_PROBES_BEFORE_MANIFEST')
+    # The acceptance image's own Env (PHP_INI_DIR is a build-time path PHP itself never reads).
+    shipped_env = ('PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', 'PHPIZE_DEPS=autoconf file g++',
+                   'PHP_INI_DIR=/usr/local/etc/php', 'PHP_LDFLAGS=-Wl,-O1 -pie', 'PHP_VERSION=8.2.30')
+    code, receipt, calls, fake = run_main({'APP_ENV': 'production'}, shipped_env)
+    expect(code == 0 and receipt.get('status') == 'CHECKED', 'MAIN_SHIPPED_IMAGE_ENV_CHECKED')
+    # An image-set loader variable can point into a data volume: missing in the offline probe, loaded in production.
+    # Compose cannot clear it either (a null only drops the key from the merged environment checked here).
+    for entry in ('PHPRC=/var/www/runtime', 'PHPRC=/usr/local/etc/php', 'PHP_INI_SCAN_DIR=' + SCAN_DIR + ':/private',
+                  'PHP_INI_SCAN_DIR=', 'LD_PRELOAD=/private/x.so', 'LD_LIBRARY_PATH=/var/www/runtime', 'LD_AUDIT=/tmp/a.so'):
+        for service in ({'APP_ENV': 'production'}, {'APP_ENV': 'production', entry.split('=', 1)[0]: None}):
+            code, receipt, calls, fake = run_main(service, (*shipped_env, entry))
+            label = entry + (':UNSET' if len(service) > 1 else '')
+            expect(code == 2 and receipt == {'status': 'REJECTED', 'reason': reason, 'changes_may_have_occurred': False},
+                   'MAIN_REJECTS_IMAGE_LOADER_ENV:' + label)
+            expect(not calls and not fake.created, 'MAIN_IMAGE_LOADER_ENV_STARTS_NOTHING:' + label)
 
     print(json.dumps({'status': 'PASS', 'assertions': assertions, 'checker_image_run': 'NOT RUN'}))
 except Exception as error:

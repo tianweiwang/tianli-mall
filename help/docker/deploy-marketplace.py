@@ -37,6 +37,15 @@ CATALOG_KEYS = ('PHP_MARKETPLACE_ENABLED', 'MARKETPLACE_ENABLED',
 ENV_KEYS = ({'APP_ENV', *PAYMENT_TEST_KEYS, *CATALOG_KEYS}
             | {prefix + field for prefix in ('DATABASE_', 'PHP_DATABASE_') for field in DB_FIELDS})
 PROBE_TMPFS = '/tmp:rw,nosuid,nodev,noexec,size=8m,mode=1777'
+# The PHP service may mount only its configuration root and these data roots (plus /var/www/.constant).
+CONFIG_ROOT = PurePosixPath('/run/application')
+DATA_ROOTS = tuple(PurePosixPath(name) for name in ('/var/www/runtime', '/var/www/public/uploads', '/private',
+                                                    '/tmp', '/var/tmp'))
+# PHP must load php.ini and scan conf.d only from image-owned paths: a file under a mount is empty when the probe
+# runs offline but present in production, where it could reset variables_order or auto_prepend code.
+INI_FORBIDDEN_ROOTS = (CONFIG_ROOT, PurePosixPath('/var/www'), *DATA_ROOTS)
+# Environment keys that make every PHP process load ini files or shared objects from elsewhere.
+LOADER_KEYS = ('PHPRC', 'PHP_INI_SCAN_DIR')
 # `php-fpm -tt` prints its effective configuration as NOTICE lines: "[name]" section heads, "\tkey = value" entries.
 VARIABLES_ORDER = re.compile(r'[EGPCSegpcs]+')
 FPM_NOTICE = re.compile(r'(?:\[[^\]]*\] )?NOTICE: ?(.*)')
@@ -52,6 +61,24 @@ class Rejected(Exception):
 def require(value, reason='RELEASE_IDENTITY_INVALID'):
     if not value:
         raise Rejected(reason)
+
+
+def absolute_path(name):
+    """An absolute, already-normalised POSIX path with no `..` component."""
+    return (isinstance(name, str) and name.startswith('/') and not name.startswith('//') and '\\' not in name
+            and '..' not in name.split('/') and PurePosixPath(name).as_posix() == name)
+
+
+def redirects_loader(key):
+    return key in LOADER_KEYS or key.startswith('LD_')
+
+
+def outside_mounts(name):
+    """An absolute, normalised path that neither lies under nor contains a root the PHP service may mount."""
+    if not absolute_path(name):
+        return False
+    target = PurePosixPath(name)
+    return not any(target.is_relative_to(root) or root.is_relative_to(target) for root in INI_FORBIDDEN_ROOTS)
 
 
 def invoke(argv, *, environment=None, data=None, limit=8 * 1024 * 1024, timeout=300):
@@ -175,18 +202,14 @@ def target_inputs(args, compose):
     # Everything except known data paths and the one selected configuration mount stays image-backed:
     # application code/manifest, and PHP, PHP-FPM, Supervisor and loader configuration. The image's FPM pool
     # sets clear_env = no, so a mounted pool file with env[APP_ENV] would replace the checked environment.
-    config_root = PurePosixPath('/run/application')
-    data_roots = [PurePosixPath(name) for name in ('/var/www/runtime', '/var/www/public/uploads', '/private',
-                                                   '/tmp', '/var/tmp')]
     for item in [*mounts, *({'target': name.split(':', 1)[0]} for name in tmpfs)]:
         name = item.get('target')
-        require(isinstance(name, str) and name.startswith('/') and not name.startswith('//') and '\\' not in name
-                and '..' not in name.split('/') and PurePosixPath(name).as_posix() == name)
+        require(absolute_path(name))
         target = PurePosixPath(name)
         if item is mount:
             continue
-        require(not (target.is_relative_to(config_root) or config_root.is_relative_to(target)))
-        require(target == PurePosixPath('/var/www/.constant') or any(target.is_relative_to(root) for root in data_roots))
+        require(not (target.is_relative_to(CONFIG_ROOT) or CONFIG_ROOT.is_relative_to(target)))
+        require(target == PurePosixPath('/var/www/.constant') or any(target.is_relative_to(root) for root in DATA_ROOTS))
     nginx = compose['services'][args.nginx_service]
     require(not any(nginx.get(key) for key in ('configs', 'secrets')))
     nginx_mounts = nginx.get('volumes', [])
@@ -197,8 +220,7 @@ def target_inputs(args, compose):
     uploads_root = public_root / 'uploads'
     for item in [*nginx_mounts, *({'target': name.split(':', 1)[0]} for name in nginx_tmpfs)]:
         name = item.get('target')
-        require(isinstance(name, str) and name.startswith('/') and not name.startswith('//') and '\\' not in name
-                and '..' not in name.split('/') and PurePosixPath(name).as_posix() == name)
+        require(absolute_path(name))
         target = PurePosixPath(name)
         require(not (target.is_relative_to(nginx_root) or nginx_root.is_relative_to(target)))
         if target.is_relative_to(public_root) or public_root.is_relative_to(target):
@@ -237,9 +259,17 @@ def target_inputs(args, compose):
     # PHPRC / PHP_INI_SCAN_DIR / LD_* would load PHP ini files or shared objects from outside the image into every
     # PHP process. runtime-entrypoint, docker-php-entrypoint, php and php-fpm are all resolved through PATH, so a
     # changed PATH could pick same-named files from a writable data volume instead of the probed binaries.
-    require(not any(value is not None and (key in ('PHPRC', 'PHP_INI_SCAN_DIR', 'PATH') or key.startswith('LD_'))
+    require(not any(value is not None and (key == 'PATH' or redirects_loader(key))
                     for key, value in environment.items()), 'PRODUCTION_ENVIRONMENT_REQUIRED')
     return config_mount, networks, environment
+
+
+def require_image_environment(image):
+    """PHPRC / PHP_INI_SCAN_DIR / LD_* set by the candidate image fail closed, whatever Compose sets for them: the
+    probes run without mounts, so a value pointing into a data volume finds nothing there yet loads in production."""
+    for entry in image.get('Config', {}).get('Env', []) or []:
+        require(isinstance(entry, str) and '=' in entry)
+        require(not redirects_loader(entry.split('=', 1)[0]), 'PRODUCTION_ENVIRONMENT_REQUIRED')
 
 
 def effective_environment(image, service_environment):
@@ -331,7 +361,8 @@ def require_candidate_reads_environment(docker, image_id):
     $_SERVER breaks routing); the CLI workers need E and S (console argv). PHP-FPM workers additionally need
     clear_env = no and no env[...] replacing a checked key. Supervisor starts the FPM master as the image
     user (probed the same way) and the CLI workers as www-data. Command-line -d flags in Supervisor are
-    image-owned and reviewed.
+    image-owned and reviewed. The probes run without mounts, so php.ini and every conf.d scan directory must
+    sit outside the mountable roots: an ini file there is absent now but loaded in production.
     """
     reason = 'PRODUCTION_ENVIRONMENT_REQUIRED'
     for user, command, api, required in ((None, 'exec php-fpm -i', 'FPM/FastCGI', 'EGPCS'),
@@ -340,6 +371,11 @@ def require_candidate_reads_environment(docker, image_id):
         require(phpinfo_value(info, 'Server API') == api, reason)
         orders = phpinfo_value(info, 'variables_order').split(' => ')
         require(len(orders) == 2 and all(registers(order, required) for order in orders), reason)
+        # "(none)" when PHP loads no php.ini / has no scan directory; PHP splits the scan list on ':'.
+        loaded = phpinfo_value(info, 'Loaded Configuration File')
+        require(loaded == '(none)' or outside_mounts(loaded), reason)
+        scanned = phpinfo_value(info, 'Scan this dir for additional .ini files')
+        require(scanned == '(none)' or all(outside_mounts(name) for name in scanned.split(':')), reason)
     pools = fpm_pools(probe_image(docker, image_id, None, 'exec php-fpm -tt 2>&1'))
     require(pools, reason)
     for settings in pools.values():
@@ -551,6 +587,7 @@ def main():
         php = inspect_image(args.docker, compose['services'][args.php_service].get('image'))
         nginx = inspect_image(args.docker, compose['services'][args.nginx_service].get('image'))
         inputs = target_inputs(args, compose)
+        require_image_environment(php)
         environment = effective_environment(php, inputs[2])
         # Before any container (and so any database connection) starts.
         require_production_environment(environment)
