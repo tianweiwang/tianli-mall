@@ -143,6 +143,8 @@ def read_compose(args):
 def target_inputs(args, compose):
     service = compose['services'][args.php_service]
     require(not any(service.get(key) for key in ('network_mode', 'configs', 'secrets', 'extra_hosts', 'dns', 'dns_search', 'dns_opt')))
+    # The image's entrypoint runs the startup check and Supervisor starts php-fpm with image-owned configuration.
+    require(not any(service.get(key) for key in ('entrypoint', 'command')), 'PRODUCTION_ENVIRONMENT_REQUIRED')
     mounts = service.get('volumes', [])
     require(isinstance(mounts, list) and all(isinstance(item, dict) for item in mounts))
     tmpfs = service.get('tmpfs', [])
@@ -151,10 +153,12 @@ def target_inputs(args, compose):
                   ('/run/application', '/run/application/.env', '/var/www/.env')]
     require(len(candidates) == 1)
     mount = candidates[0]
-    # Application code/manifest must remain image-backed. Only known data paths
-    # and the one selected configuration mount may overlap these two roots.
-    code_root, config_root = PurePosixPath('/var/www'), PurePosixPath('/run/application')
-    data_roots = [PurePosixPath('/var/www/runtime'), PurePosixPath('/var/www/public/uploads')]
+    # Everything except known data paths and the one selected configuration mount stays image-backed:
+    # application code/manifest, and PHP, PHP-FPM, Supervisor and loader configuration. The image's FPM pool
+    # sets clear_env = no, so a mounted pool file with env[APP_ENV] would replace the checked environment.
+    config_root = PurePosixPath('/run/application')
+    data_roots = [PurePosixPath(name) for name in ('/var/www/runtime', '/var/www/public/uploads', '/private',
+                                                   '/tmp', '/var/tmp')]
     for item in [*mounts, *({'target': name.split(':', 1)[0]} for name in tmpfs)]:
         name = item.get('target')
         require(isinstance(name, str) and name.startswith('/') and not name.startswith('//') and '\\' not in name
@@ -163,9 +167,7 @@ def target_inputs(args, compose):
         if item is mount:
             continue
         require(not (target.is_relative_to(config_root) or config_root.is_relative_to(target)))
-        if target.is_relative_to(code_root) or code_root.is_relative_to(target):
-            require(target == PurePosixPath('/var/www/.constant')
-                    or any(target.is_relative_to(root) for root in data_roots))
+        require(target == PurePosixPath('/var/www/.constant') or any(target.is_relative_to(root) for root in data_roots))
     nginx = compose['services'][args.nginx_service]
     require(not any(nginx.get(key) for key in ('configs', 'secrets')))
     nginx_mounts = nginx.get('volumes', [])
@@ -213,6 +215,9 @@ def target_inputs(args, compose):
     environment = service.get('environment', {})
     require(isinstance(environment, dict) and all(isinstance(key, str) and (value is None or isinstance(value, str))
                                                for key, value in environment.items()))
+    # These would load PHP ini files or shared objects from outside the image into every PHP process.
+    require(not any(value is not None and (key in ('PHPRC', 'PHP_INI_SCAN_DIR') or key.startswith('LD_'))
+                    for key, value in environment.items()), 'PRODUCTION_ENVIRONMENT_REQUIRED')
     return config_mount, networks, environment
 
 

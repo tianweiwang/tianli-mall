@@ -4,6 +4,8 @@
 Pure unit test of help/docker/deploy-marketplace.py: no Docker, network, database or files outside a temp
 directory. The release path must stop before the checker container (and therefore before any database
 connection) when APP_ENV is not production or a test-payment switch is set in the process environment.
+The PHP service may not mount over, or redirect, image-owned PHP / PHP-FPM / Supervisor configuration:
+a pool file with env[APP_ENV] (the image's docker.conf sets clear_env = no) would replace the checked value.
 """
 import contextlib
 import importlib.util
@@ -38,6 +40,47 @@ def rejected(environment):
 
 def image(*entries):
     return {'Config': {'Env': list(entries)}}
+
+
+def inputs(service=None, tmpfs=None):
+    """Run target_inputs on the shipped release mounts plus the given overrides; return the reason or None."""
+    calls = []
+    network_id = 'e' * 64
+
+    def fake_invoke(argv, **_):
+        calls.append(argv)
+        if argv[1:3] == ['network', 'inspect']:
+            return json.dumps([{'Name': argv[3], 'Id': network_id}]).encode()
+        raise AssertionError('UNEXPECTED_DOCKER_CALL')
+
+    with tempfile.TemporaryDirectory() as folder:
+        env_file = Path(folder) / '.env.application'
+        env_file.write_text('', encoding='utf-8')
+        php = {'image': 'php', 'networks': {'app_net': None}, 'environment': {'APP_ENV': 'production'},
+               'volumes': [{'type': 'bind', 'source': str(env_file), 'target': '/run/application/.env', 'read_only': True},
+                           {'type': 'bind', 'source': folder, 'target': '/var/www/.constant', 'read_only': True},
+                           {'type': 'bind', 'source': folder, 'target': '/var/www/runtime'},
+                           {'type': 'bind', 'source': folder, 'target': '/var/www/public/uploads'},
+                           {'type': 'bind', 'source': folder, 'target': '/private'}],
+               'tmpfs': list(tmpfs or [])}
+        for key, value in (service or {}).items():
+            php[key] = value(php[key]) if callable(value) else value
+        compose = {'name': 'release', 'networks': {'app_net': {'name': 'release_app_net'}},
+                   'services': {'phpfpm': php, 'nginx': {'image': 'nginx'}}}
+        args = type('Args', (), {'php_service': 'phpfpm', 'nginx_service': 'nginx', 'docker': 'docker-not-invoked'})()
+        original = deploy.invoke
+        deploy.invoke = fake_invoke
+        try:
+            deploy.target_inputs(args, compose)
+        except deploy.Rejected as error:
+            return error.reason
+        finally:
+            deploy.invoke = original
+    return None
+
+
+def mounted(target, kind='bind'):
+    return lambda volumes: [*volumes, {'type': kind, 'source': str(ROOT), 'target': target}]
 
 
 def run_main(service_environment, image_environment=()):
@@ -113,6 +156,24 @@ try:
     # A service that unsets APP_ENV falls back to nothing, never to the image default.
     removed = deploy.effective_environment(image('APP_ENV=production'), {'APP_ENV': None})
     expect(rejected(removed) == reason, 'UNSET_APP_ENV_REJECTED')
+
+    # PHP-FPM workers inherit the container environment (clear_env = no), but a pool file can replace it.
+    expect(inputs() is None, 'SHIPPED_RELEASE_MOUNTS_ACCEPTED')
+    expect(inputs(tmpfs=['/tmp', '/var/tmp:size=8m']) is None, 'SCRATCH_TMPFS_ACCEPTED')
+    expect(inputs(service={'volumes': mounted('/var/www/runtime/log')}) is None, 'DATA_SUBDIRECTORY_ACCEPTED')
+    expect(inputs(service={'environment': {'APP_ENV': 'production', 'PHPRC': None}}) is None, 'UNSET_PHPRC_ACCEPTED')
+    for target in ('/usr/local/etc/php-fpm.d/zz-override.conf', '/usr/local/etc/php-fpm.d', '/usr/local/etc/php-fpm.conf',
+                   '/usr/local/etc/php/conf.d/zz-override.ini', '/usr/local/etc/php/php.ini', '/usr/local/etc',
+                   '/usr/local', '/usr', '/etc/supervisor/supervisord.conf', '/etc/supervisor', '/etc/ld.so.preload',
+                   '/usr/local/bin/runtime-entrypoint', '/usr/local/lib/php/extensions', '/var/log/php'):
+        expect(inputs(service={'volumes': mounted(target)}) is not None, 'CONFIG_MOUNT_REJECTED:' + target)
+        expect(inputs(service={'volumes': mounted(target, 'volume')}) is not None, 'CONFIG_VOLUME_REJECTED:' + target)
+        expect(inputs(tmpfs=[target]) is not None, 'CONFIG_TMPFS_REJECTED:' + target)
+    for key, value in (('entrypoint', ['php-fpm', '-d', 'variables_order=EGPCS']), ('command', ['php-fpm', '-y', '/tmp/fpm.conf'])):
+        expect(inputs(service={key: value}) == reason, 'START_OVERRIDE_REJECTED:' + key)
+    for key in ('PHPRC', 'PHP_INI_SCAN_DIR', 'LD_PRELOAD', 'LD_LIBRARY_PATH', 'LD_AUDIT'):
+        expect(inputs(service={'environment': {'APP_ENV': 'production', key: '/tmp'}}) == reason,
+               'CONFIG_REDIRECT_REJECTED:' + key)
 
     # End to end through main(): rejection happens before the checker (and its database connection) starts.
     code, receipt, calls = run_main({'APP_ENV': 'testing'})
