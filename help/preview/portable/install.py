@@ -17,7 +17,7 @@ from assets import install_assets, verify_assets
 from images import docker_platform, prepare_images
 
 
-SCOPE = 'local_synthetic_portable_preview'
+SCOPE = preview.PORTABLE_SCOPE
 READY = 'portable-ready.json'
 
 
@@ -74,6 +74,9 @@ def run_preview(root: Path, platform: str, action: str, *args: str) -> None:
 
 def owned_state(root: Path, port: int) -> dict:
     state = preview.load(root)
+    # preview.load() already binds the state to this root; checked again here so ownership never rests on one place.
+    if not isinstance(state.get('root'), str) or Path(state['root']).resolve() != root.resolve():
+        raise RuntimeError('Preview root ownership mismatch')
     if (state.get('scope') != SCOPE or state.get('port') != port
             or state.get('full_runtime') is not True or state.get('image_runtime') is not False):
         raise RuntimeError('The directory is not the portable preview for this configuration')

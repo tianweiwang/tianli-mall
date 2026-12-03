@@ -74,3 +74,5 @@ python -B help/preview/portable/install.py start --config ../mall-preview.json
 ```
 
 Mac 将上述命令的 `python` 换成 `python3`。停止操作保留实例数据，再次启动沿用首装时的 Git 版本、配置和数据卷。首装中断时，保留实例和命令回执，按输出检查失败步骤。
+
+实例绑定安装时的目录：复制或移动后的目录不能启动、停止或查看原实例，会报 `Preview root ownership mismatch`。本版之前安装的实例不含目录记录，用安装时的版本停止后重新安装。

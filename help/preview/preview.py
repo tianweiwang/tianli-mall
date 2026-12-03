@@ -25,6 +25,9 @@ OPTIMIZED_COMPOSE = REPO / 'help/docker/docker-compose.optimized.yml'
 DEFAULT_ROOT = REPO.parents[1] / 'artifacts' / 'multi-merchant-preview-20261026'
 DOCKER = shutil.which('docker') or r'C:/Users/Vwang/AppData/Local/Programs/DockerDesktop/resources/bin/docker.exe'
 GIT = shutil.which('git') or r'C:/Program Files/Git/cmd/git.exe'
+PORTABLE_SCOPE = 'local_synthetic_portable_preview'
+# Bind mounts whose host source is derived from the preview root (see environment()).
+ROOT_MOUNTS = {'/srv/admin': 'build/admin/dist', '/srv/merchant': 'build/merchant/dist', '/srv/h5': 'build/h5/dist'}
 IMAGES = {'PHP': 'mall/php-media-webp:normal-candidate-r1',
           'MYSQL': 'ccr.ccs.tencentyun.com/crmebky_php/mysql:v8.0.45',
           'REDIS': 'ccr.ccs.tencentyun.com/crmebky_php/redis:v8.6.1',
@@ -85,10 +88,22 @@ def network_override_content(mapping):
                          for name in ['preview', 'ingress']}}
 
 
+def host_path(source):
+    """Docker Desktop may report a Windows bind source through its host mount."""
+    match = re.fullmatch(r'/run/desktop/mnt/host/([a-z])/(.*)', source)
+    return Path(f'{match[1].upper()}:/{match[2]}') if match else Path(source)
+
+
 def load(root):
     state = json.loads((root / 'state.json').read_text(encoding='utf-8'))
     if not state['project'].startswith('mall-preview-') or Path(state['repo']).resolve() != REPO:
         raise RuntimeError('Preview ownership mismatch')
+    # A copied directory carries the original's project and port; only the recorded root tells them apart.
+    # Portable state from before root binding has nothing to compare, so it is refused rather than trusted.
+    recorded = state.get('root')
+    if ('root' in state or state.get('scope') == PORTABLE_SCOPE) and (
+            not isinstance(recorded, str) or not recorded or Path(recorded).resolve() != root.resolve()):
+        raise RuntimeError('Preview root ownership mismatch')
     if not isinstance(state.get('full_runtime', False), bool):
         raise RuntimeError('Invalid preview runtime mode')
     if not isinstance(state.get('image_runtime', False), bool) or (
@@ -236,7 +251,7 @@ def ensure_runtime_queue(state, root):
         raise RuntimeError('Marketplace Supervisor program did not remain RUNNING; original output retained')
 
 
-def assert_resources(state):
+def assert_resources(state, root):
     project = state['project']
     subnets = validate_network_subnets(state.get('network_subnets')) if 'network_subnets' in state else None
     network = json.loads(native([DOCKER, 'network', 'inspect', project + '_preview']))[0]
@@ -285,6 +300,11 @@ def assert_resources(state):
         for mount in item['Mounts']:
             if mount['Type'] == 'volume' and not mount['Name'].startswith(project + '_'):
                 raise RuntimeError('Shared preview volume rejected')
+            # What Docker actually mounted must come from this root, not from the directory it was copied from.
+            owned = ROOT_MOUNTS.get(mount.get('Destination'))
+            if owned and (mount['Type'] != 'bind'
+                          or host_path(mount['Source']).resolve() != (root / owned).resolve()):
+                raise RuntimeError('Preview root ownership mismatch')
 
 
 def reload_web(state, root):
@@ -419,7 +439,7 @@ def enable_runtime_video(state, root, target_image):
     state['images']['PHP'] = target_image
     (root / 'state.json').write_text(json.dumps(state, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     compose(state, root, 'up', '-d', '--no-deps', '--wait', '--wait-timeout', '180', 'preview-runtime')
-    assert_resources(state)
+    assert_resources(state, root)
     current_id = native([DOCKER, 'ps', '-q', '--filter', 'label=com.docker.compose.project=' + state['project'],
                          '--filter', 'label=com.docker.compose.service=preview-runtime']).split()
     if len(current_id) != 1:
@@ -618,13 +638,13 @@ def main():
                 raise RuntimeError('Preview identity already in use')
         root.mkdir(parents=True, exist_ok=image_runtime or network_subnets is None)
         (root / 'commands').mkdir(exist_ok=False)
-        state = {'project': project, 'run_id': run, 'repo': REPO.as_posix(), 'base_head': head,
+        state = {'project': project, 'run_id': run, 'repo': REPO.as_posix(), 'root': root.as_posix(), 'base_head': head,
                  'port': args.port, 'images': images, 'scope': 'local_synthetic_preview_not_stage_acceptance',
                  'legacy_review_fixture': args.legacy_review_fixture, 'full_runtime': args.full_runtime,
                  'image_runtime': image_runtime, 'marketplace_queue_autostart': args.marketplace_queue_autostart,
                  'release_runtime': args.release_runtime}
         if source_images:
-            state['scope'] = 'local_synthetic_portable_preview'
+            state['scope'] = PORTABLE_SCOPE
         if args.combined_checkout:
             state['combined_checkout'] = True
         if args.release_runtime:
@@ -647,7 +667,7 @@ def main():
         if args.release_runtime:
             export_release_environment(state, root)
         compose(state, root, 'up', '-d', '--wait', '--wait-timeout', '120', *database_services(state))
-        assert_resources(state)
+        assert_resources(state, root)
         print('Isolated database services ready; application initialization is still pending.')
     else:
         state = load(root)
@@ -655,7 +675,7 @@ def main():
             raise RuntimeError('Full runtime previews use runtime; split application actions are unavailable')
         if args.action == 'runtime' and (not state.get('full_runtime', False) or not state.get('initialized')):
             raise RuntimeError('Runtime requires an initialized full-runtime preview created with a new root')
-        assert_resources(state)
+        assert_resources(state, root)
         if args.action in ['initialize', 'resume-initialize']:
             compose(state, root, 'run', '--rm', '--no-deps', '-T', 'bootstrap', 'help/preview/bootstrap.php', args.action)
             state['initialized'] = True
@@ -666,26 +686,26 @@ def main():
             if not state.get('initialized'):
                 raise RuntimeError('Complete preview initialization before creating the storefront')
             compose(state, root, 'run', '--rm', '--no-deps', '-T', 'bootstrap', 'help/preview/storefront.php', 'initialize')
-            assert_resources(state)
+            assert_resources(state, root)
         elif args.action == 'runtime':
             if not state.get('image_runtime', False):
                 for app in ['admin', 'merchant', 'h5']:
                     if not (root / f'build/{app}/dist/index.html').is_file():
                         raise RuntimeError(f'Current {app} frontend build is not ready')
             compose(state, root, 'up', '-d', '--wait', '--wait-timeout', '120', *database_services(state))
-            assert_resources(state)
+            assert_resources(state, root)
             print(compose(state, root, 'run', '--rm', '--no-deps', '-T', 'bootstrap',
                           'help/preview/bootstrap.php', 'runtime'))
             if state.get('release_runtime', False):
                 apply_release(state, root)
             else:
                 compose(state, root, 'up', '-d', '--no-deps', '--wait', '--wait-timeout', '180', 'preview-runtime')
-            assert_resources(state)
+            assert_resources(state, root)
             if state.get('queue_configured') is True:
                 ensure_runtime_queue(state, root)
             if not state.get('release_runtime', False):
                 compose(state, root, 'up', '-d', '--no-deps', 'preview-web')
-                assert_resources(state)
+                assert_resources(state, root)
                 reload_web(state, root)
             wait_web(state)
             print(f'Full runtime listening at http://127.0.0.1:{state["port"]}/ ; browser/business verification remains required.')
@@ -698,7 +718,7 @@ def main():
             if state.get('queue_configured') is True:
                 services.append('preview-marketplace-queue')
             compose(state, root, 'up', '-d', *services)
-            assert_resources(state)
+            assert_resources(state, root)
             if native([DOCKER, 'ps', '-q', '--filter', 'label=com.docker.compose.project=' + state['project'],
                        '--filter', 'label=com.docker.compose.service=preview-web', '--filter', 'status=running']):
                 reload_web(state, root)
@@ -721,7 +741,7 @@ def main():
                                            encoding='utf-8', newline='\n')
             if not full_runtime:
                 compose(state, root, 'up', '-d', '--no-deps', 'preview-app', 'preview-timer')
-            assert_resources(state)
+            assert_resources(state, root)
             if native([DOCKER, 'ps', '-q', '--filter', 'label=com.docker.compose.project=' + state['project'],
                        '--filter', 'label=com.docker.compose.service=preview-web', '--filter', 'status=running']):
                 reload_web(state, root)
@@ -734,7 +754,7 @@ def main():
                 ensure_runtime_queue(state, root)
             else:
                 compose(state, root, 'up', '-d', '--no-deps', 'preview-marketplace-queue')
-            assert_resources(state)
+            assert_resources(state, root)
             state['queue_configured'] = True
             (root / 'state.json').write_text(json.dumps(state, ensure_ascii=False, indent=2) + '\n',
                                            encoding='utf-8', newline='\n')
@@ -748,7 +768,7 @@ def main():
             state['timer_configured'] = True
             (root / 'state.json').write_text(json.dumps(state, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
             compose(state, root, 'up', '-d', '--no-deps', 'preview-timer')
-            assert_resources(state)
+            assert_resources(state, root)
             print('Original Timer started; verify natural expiry through a new unpaid preview order.')
         elif args.action == 'smoke':
             compose(state, root, 'run', '--rm', '--no-deps', '-T', 'bootstrap', 'help/preview/smoke.php')
@@ -766,7 +786,7 @@ def main():
             if state.get('queue_configured') is True:
                 services.append('preview-marketplace-queue')
             compose(state, root, 'up', '-d', *services)
-            assert_resources(state)
+            assert_resources(state, root)
             reload_web(state, root)
             wait_web(state)
             print(f'Preview listening at http://127.0.0.1:{state["port"]}/ ; browser/business verification remains required.')
