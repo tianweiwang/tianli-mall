@@ -3568,6 +3568,7 @@ HTML;
         } else {
             throw new ApiException('订单不存在');
         }
+        self::assertSavedGift($orderInfo);
         $orderInfo = $this->tidyOrder($orderInfo, true);
         /** @var UserServices $userServices */
         $userServices = app()->make(UserServices::class);
@@ -3605,13 +3606,23 @@ HTML;
         ];
     }
 
+    /** Gift entries accept only saved legacy orders bought as gifts; V1 marketplace orders are never gifts. */
+    private static function assertSavedGift(array $order): void
+    {
+        MarketplaceTradePolicy::assertLegacyOrder($order);
+        if ((int)($order['is_gift'] ?? 0) !== 1) {
+            throw new ApiException('礼物不存在');
+        }
+    }
+
     public function receiveGift($uid, $oid, $gift_key, $shipping_type, $name, $phone, $address_id = 0, $store_id = 0)
     {
         $orderInfo = $this->dao->get($oid);
         if (!$orderInfo) {
             throw new AdminException('订单不存在');
         }
-        if ($gift_key != md5($orderInfo['id'] . '_' . $orderInfo['order_id'] . '_' . $orderInfo['uid'])) {
+        self::assertSavedGift($orderInfo->getData());
+        if ($gift_key !=md5($orderInfo['id'] . '_' . $orderInfo['order_id'] . '_' . $orderInfo['uid'])) {
             throw new AdminException('领取失败');
         }
         if ($orderInfo['refund_status'] != 0) {
