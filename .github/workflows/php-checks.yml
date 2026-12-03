@@ -1,0 +1,28 @@
+name: php-checks
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  php:
+    runs-on: ubuntu-latest
+    container: php:8.2-cli
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: PHP syntax (all non-vendor PHP files)
+        run: |
+          fail=0
+          for f in $(find crmeb help -name '*.php' -not -path 'crmeb/vendor/*' -not -path 'crmeb/runtime/*'); do
+            php -l "$f" > /dev/null || { echo "::error file=$f::php -l failed"; fail=$((fail+1)); }
+          done
+          echo "syntax failures: $fail"
+          test "$fail" -eq 0
+
+      - name: Permission regressions (UNIT-STUB, no database)
+        run: php help/audit-regressions/security.php
