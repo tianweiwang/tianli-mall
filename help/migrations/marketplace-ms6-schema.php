@@ -18,13 +18,17 @@ final class MarketplaceMs6SchemaMigration
     private PDO $pdo;
     private string $prefix;
     private array $manifest;
+    /** @var \Closure(PDO, string, array): array the startup gate; replaceable only so tests need no refund schema */
+    private \Closure $assertCompatible;
     public bool $writeAttempted = false;
 
-    public function __construct(PDO $pdo, string $prefix, array $manifest)
+    public function __construct(PDO $pdo, string $prefix, array $manifest, ?\Closure $assertCompatible = null)
     {
         $this->pdo = $pdo;
         $this->prefix = $prefix;
         $this->manifest = Gate::descriptor($manifest);
+        $this->assertCompatible = $assertCompatible
+            ?? static fn (PDO $pdo, string $prefix, array $manifest): array => Gate::assertCompatible($pdo, $prefix, $manifest);
         Gate::table($prefix);
         if ($manifest !== ['product' => Gate::PRODUCT, 'app_version' => '0.1.0', 'schema_min' => 1, 'schema_max' => 1]) {
             throw new Failure(Failure::IDENTITY);
@@ -33,7 +37,7 @@ final class MarketplaceMs6SchemaMigration
 
     public function check(): array
     {
-        $row = Gate::assertCompatible($this->pdo, $this->prefix, $this->manifest);
+        $row = ($this->assertCompatible)($this->pdo, $this->prefix, $this->manifest);
         return ['mode' => 'check', 'state' => 'compatible', 'changed' => false, 'code' => null, 'schema' => $row];
     }
 
@@ -50,19 +54,26 @@ final class MarketplaceMs6SchemaMigration
         try {
             if ((string) $this->scalar('SELECT GET_LOCK(?,0)', [$lock]) !== '1') { throw new Failure(Failure::UNAVAILABLE); }
             $locked = true;
-            $current = Gate::inspect($this->pdo, $this->prefix);
-            if ($current !== null) {
-                if ($current['schema_version'] !== 1 || $current['min_app_version'] !== '0.1.0') {
+            $current = Gate::inspectForMigration($this->pdo, $this->prefix);
+            if ($current['state'] === 'present') {
+                $row = $current['schema'];
+                if ($row['schema_version'] !== 1 || $row['min_app_version'] !== '0.1.0') {
                     throw new Failure(Failure::INCOMPATIBLE);
                 }
-                $result = ['mode' => 'apply', 'state' => 'unchanged', 'changed' => false, 'code' => null, 'schema' => $current];
+                // "unchanged" is only reported when the startup gate (refund prerequisite included) accepts.
+                if (($this->assertCompatible)($this->pdo, $this->prefix, $this->manifest) !== $row) {
+                    throw new Failure(Failure::INCOMPATIBLE);
+                }
+                $result = ['mode' => 'apply', 'state' => 'unchanged', 'changed' => false, 'code' => null, 'schema' => $row];
             } else {
+                // 'empty' is an exact table left by an interrupted first apply: only the row is still missing.
+                $recovering = $current['state'] === 'empty';
                 // Expected values precede all DDL/DML, never copied from the resulting row.
                 $now = time();
                 if ($now < 1 || $now > 4294967295) { throw new Failure(Failure::UNAVAILABLE); }
                 $expected = ['id' => 1, 'schema_version' => 1, 'min_app_version' => '0.1.0', 'updated_at' => $now];
                 $this->writeAttempted = true;
-                if ($this->pdo->exec(Gate::ddl($this->prefix)) === false) { throw new Failure(Failure::UNAVAILABLE); }
+                if (!$recovering && $this->pdo->exec(Gate::ddl($this->prefix)) === false) { throw new Failure(Failure::UNAVAILABLE); }
                 // DDL above is not claimed to be transactional or automatically reversible.
                 if (!$this->pdo->beginTransaction()) { throw new Failure(Failure::UNAVAILABLE); }
                 $ownsTransaction = true;
@@ -78,10 +89,11 @@ final class MarketplaceMs6SchemaMigration
                 }
                 if (!$this->pdo->commit()) { throw new Failure(Failure::UNAVAILABLE); }
                 $ownsTransaction = false;
-                if (Gate::assertCompatible($this->pdo, $this->prefix, $this->manifest) !== $expected) {
+                if (($this->assertCompatible)($this->pdo, $this->prefix, $this->manifest) !== $expected) {
                     throw new Failure(Failure::UNAVAILABLE);
                 }
-                $result = ['mode' => 'apply', 'state' => 'created', 'changed' => true, 'code' => null, 'schema' => $expected];
+                $result = ['mode' => 'apply', 'state' => $recovering ? 'recovered' : 'created', 'changed' => true,
+                    'code' => null, 'schema' => $expected];
             }
         } catch (Throwable $error) {
             $failure = $error instanceof Failure ? $error : new Failure(Failure::UNAVAILABLE);
@@ -171,7 +183,7 @@ function marketplaceMs6PrivatePdo(string $file): array
 function marketplaceMs6Main(array $arguments): int
 {
     if ($arguments === ['help'] || $arguments === ['--help']) {
-        echo "Usage: php help/migrations/marketplace-ms6-schema.php [check|apply] --repo-root=ABSOLUTE_PATH [--config-file=PRIVATE_JSON]\nDefault check is read-only. Apply only creates this migration's absent singleton table.\n";
+        echo "Usage: php help/migrations/marketplace-ms6-schema.php [check|apply] --repo-root=ABSOLUTE_PATH [--config-file=PRIVATE_JSON]\nDefault check is read-only. Apply only creates this migration's singleton table, or completes its row when an\ninterrupted apply left the exact table empty; it reports success only when the startup gate accepts.\n";
         return 0;
     }
     $mode = 'check';

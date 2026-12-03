@@ -248,8 +248,9 @@ function preview_seed_schema(PDO $db): array
     $checked = $migration->check();
     $schema = \crmeb\services\marketplace\SchemaVersionGate::assertCompatible(preview_pdo(), 'eb_', $manifest);
     $state = $applied['state'] ?? null;
-    preview_seed_require(in_array($state, ['created', 'unchanged'], true)
-        && $applied === ['mode' => 'apply', 'state' => $state, 'changed' => $state === 'created',
+    // 'recovered' completes the row of an exact empty table left by an interrupted earlier apply.
+    preview_seed_require(in_array($state, ['created', 'recovered', 'unchanged'], true)
+        && $applied === ['mode' => 'apply', 'state' => $state, 'changed' => $state !== 'unchanged',
             'code' => null, 'schema' => $schema]
         && $checked === ['mode' => 'check', 'state' => 'compatible', 'changed' => false,
             'code' => null, 'schema' => $schema], 'schema migration receipt mismatch');
