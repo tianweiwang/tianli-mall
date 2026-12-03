@@ -620,10 +620,21 @@ function m4o_cancel_normal(\think\App $app,PDO $pdo,array $originalServiceProofs
     $due=m4o_rows($pdo,'SELECT `o`.`id` FROM `eb_store_order` AS `o` INNER JOIN `eb_marketplace_order_idempotency` AS `l` ON `l`.`order_id` = `o`.`id`'
         .' WHERE `o`.`marketplace_trade_version` = 1 AND `o`.`paid` = 0 AND `o`.`is_cancel` = 0 AND `l`.`state` = 1 AND `l`.`cancel_at` > 0 AND `l`.`cancel_at` <= ? ORDER BY `l`.`cancel_at`,`o`.`id`',[time()]);
     m4o_expect(count($due)===1&&m4pc_integer($due[0]['id'],1)===$tinyProof['order_id'],'CANCEL_ONLY_REAL_TINY_ORDER_DUE');
-    $GLOBALS['m4o_phase']='cancel_existing_order_cancel_handler';$before=m4cn_capture($pdo);$started=time();
+    $GLOBALS['m4o_phase']='cancel_existing_order_cancel_handler_production_payment_gate';$before=m4cn_capture($pdo);$started=time();
     $runner=$app->make(CancelNormalRunner::class);
     m4o_expect(($runner->markList['orderCancel']??null)==='未支付自动取消订单'&&method_exists($runner,'orderCancel'),'CANCEL_REAL_EXISTING_TIMER_MARK');
-    $runner->orderCancel();$ended=time();
+    // A zero-attempt order must cancel and release stock with the test payment gate closed, as in production.
+    $savedPayment=$app->config->get('marketplace.payment');
+    m4o_expect(is_array($savedPayment)&&($savedPayment['test_enabled']??null)===true,'CANCEL_PRODUCTION_GATE_SAVED_TEST_CONFIG');
+    putenv('APP_ENV=production');$app->config->set(['payment'=>['test_enabled'=>false]+$savedPayment],'marketplace');
+    try{
+        m4o_expect(getenv('APP_ENV')==='production'&&$app->config->get('marketplace.payment.test_enabled')===false,
+            'CANCEL_PRODUCTION_GATE_CLOSED');
+        $runner->orderCancel();$ended=time();
+    }finally{
+        putenv('APP_ENV=testing');$app->config->set(['payment'=>$savedPayment],'marketplace');
+    }
+    m4o_expect(getenv('APP_ENV')==='testing'&&$app->config->get('marketplace.payment')===$savedPayment,'CANCEL_PRODUCTION_GATE_RESTORED');
     $expiry=m4cn_verify_cancel($app,$pdo,$tiny,$tinyParents,$before,'system',null,$started,$ended,$driver,null);
     m4o_expect(m4cn_native_row($pdo,'eb_marketplace_merchant','mer_id',$mer)===$disabledMerchant,'CANCEL_EXPIRY_KEEPS_MERCHANT_DISABLED');
     m4cn_replay($app,$pdo,$service,$tiny,$driver,null,true);

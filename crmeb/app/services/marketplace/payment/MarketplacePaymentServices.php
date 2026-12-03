@@ -117,6 +117,7 @@ final class MarketplacePaymentServices
         PaymentAccount $account,
         int $paidAt
     ): array {
+        PaymentAccount::assertTesting();
         $this->connection($connection, $pdo);
         self::customerIdentity($uid, $orderNo);
         if (Config::get('marketplace.combined_checkout.enabled', false) !== true
@@ -184,6 +185,7 @@ final class MarketplacePaymentServices
         string $idem,
         string $tradeNo
     ): void {
+        PaymentAccount::assertTesting();
         $context = $this->combinedAllocationContext;
         $this->combinedAllocationContext = null;
         if ($context === null || $context['driver'] !== $driver || $this->app->make(PaymentAdapter::class) !== $driver
@@ -317,7 +319,9 @@ final class MarketplacePaymentServices
     /** Internal cancellation only. The original actual snapshot is kept throughout; this returns saved fact references or NULL. */
     public function closeForCancellation(int $uid,string $orderNo,array $initialPayment): ?array
     {
-        $this->scope();self::customerIdentity($uid,$orderNo);[$connection,$pdo]=$this->defaultConnection();
+        // Releasing a never-paid order must work with the test payment gate closed: the gate is only
+        // required once a saved attempt has to be queried or closed through the test driver.
+        $this->wiring();self::customerIdentity($uid,$orderNo);[$connection,$pdo]=$this->defaultConnection();
         $candidate=$this->dao->customerPaymentCandidate($pdo,$uid,$orderNo);$orderId=$candidate['order_id'];
         $start=$this->transaction($connection,$pdo,function()use($pdo,$uid,$orderId,$orderNo,$initialPayment):array{
             $proof=$this->dao->closedCancellationProof($pdo,$uid,$orderId,$orderNo,$initialPayment);
@@ -325,7 +329,7 @@ final class MarketplacePaymentServices
         });
         if($start['proof']!==null)return $start['proof']; // Includes actual born G0/empty collection, without a driver call.
         if($start['observation']['locked']['attempts']===[])return null;
-        $driver=$this->app->make(PaymentAdapter::class);if(!$driver instanceof TestPaymentDriver)self::unavailable();
+        PaymentAccount::assertTesting();$driver=$this->app->make(PaymentAdapter::class);if(!$driver instanceof TestPaymentDriver)self::unavailable();
         foreach($initialPayment['attempts'] as $row){
             $attemptId=self::attemptId($row['id']);
             foreach(['queryPayment','closePayment','queryPayment'] as $op){
@@ -611,7 +615,12 @@ final class MarketplacePaymentServices
 
     private function scope(): void
     {
-        PaymentAccount::assertTesting();
+        PaymentAccount::assertTesting();$this->wiring();
+    }
+
+    /** Same-App wiring only; the testing gate is asserted by each entry before any driver use. */
+    private function wiring(): void
+    {
         if(app()!==$this->app||$this->app->make(self::class)!==$this||$this->app->make(MarketplacePaymentDao::class)!==$this->dao
             ||$this->app->make(PaymentAccountResolver::class)!==$this->accounts||$this->app->make(MarketplaceOrderDao::class)!==$this->orders
             ||$this->app->make(MarketplaceOrderFulfillmentDao::class)!==$this->fulfillments
@@ -634,7 +643,7 @@ final class MarketplacePaymentServices
 
     private function connection(ConnectionInterface $connection,PDO $pdo): void
     {
-        $this->scope();
+        $this->wiring();
         if(PHP_INT_SIZE<8||!$connection instanceof Mysql||$connection!==Db::connect()||$connection->getPdo()!==$pdo
             ||$connection->getConfig('deploy')!==0||$connection->getConfig('rw_separate')!==false
             ||$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)!=='mysql'||$pdo->getAttribute(PDO::ATTR_ERRMODE)!==PDO::ERRMODE_EXCEPTION
