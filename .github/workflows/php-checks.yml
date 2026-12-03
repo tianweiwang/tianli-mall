@@ -26,3 +26,65 @@ jobs:
 
       - name: Permission regressions (UNIT-STUB, no database)
         run: php help/audit-regressions/security.php
+
+  # Pure stub regressions: no database, Redis, HTTP or Docker. Composer's platform check
+  # requires bcmath, gd and zip before any application class loads, and several entries
+  # read sources through the fixed /workspace path used by the isolated containers.
+  stub-regressions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: bcmath, gd, zip
+          coverage: none
+          tools: none
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Expose checkout at /workspace
+        run: sudo ln -s "$GITHUB_WORKSPACE" /workspace
+
+      - name: PHP stub regressions
+        working-directory: /workspace
+        run: |
+          set -u
+          fail=0
+          for f in \
+            help/audit-regressions/refund-partial-progress-facts.php \
+            help/audit-regressions/isolated/release-catalog-ready.php \
+            help/audit-regressions/isolated/release-production-env.php \
+            help/audit-regressions/isolated/ms1-account-change-order.php \
+            help/audit-regressions/isolated/ms4-cancel-payment-gate.php \
+            help/audit-regressions/isolated/ms4-combined-prefix-visibility.php \
+            help/audit-regressions/isolated/ms4-combined-switch-off.php \
+            help/audit-regressions/isolated/ms4-friend-detail-guard.php \
+            help/audit-regressions/isolated/ms4-gift-guard.php \
+            help/audit-regressions/isolated/ms4-template-postage.php \
+            help/audit-regressions/isolated/ms6-schema-rerun.php \
+            help/audit-regressions/isolated/allin-logging-normal.php; do
+            echo "::group::$f"
+            php "$f" || { echo "::error file=$f::stub regression failed"; fail=$((fail+1)); }
+            echo "::endgroup::"
+          done
+          echo "stub regression failures: $fail"
+          test "$fail" -eq 0
+
+      # Run from the real checkout: help/preview/preview.py derives paths from parents[1].
+      - name: Python stub regressions
+        run: |
+          set -u
+          fail=0
+          for f in \
+            help/audit-regressions/isolated/release-production-env.py \
+            help/audit-regressions/isolated/portable-root-ownership.py; do
+            echo "::group::$f"
+            python -X utf8 -I -B "$f" || { echo "::error file=$f::stub regression failed"; fail=$((fail+1)); }
+            echo "::endgroup::"
+          done
+          echo "python stub regression failures: $fail"
+          test "$fail" -eq 0
