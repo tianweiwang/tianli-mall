@@ -84,6 +84,38 @@ function marketplace_pre_up_require_catalog(PDO $pdo, string $prefix, \think\Env
     if (!is_string($count) && !is_int($count)) throw new RuntimeException('CATALOG_UNAVAILABLE');
 }
 
+/**
+ * Process keys the checker may receive. think\Env reads the bare form through $_ENV and falls back to the PHP_
+ * form, so both forms of every marketplace key the checks read must be forwardable and clearable.
+ */
+function marketplace_pre_up_environment_keys(): array
+{
+    $allowed = ['APP_ENV', 'PHP_MARKETPLACE_PAYMENT_TEST_ENABLED', 'MARKETPLACE_PAYMENT_TEST_ENABLED',
+        'PHP_MARKETPLACE_ENABLED', 'MARKETPLACE_ENABLED',
+        'PHP_MARKETPLACE_SELF_OPERATED_MER_ID', 'MARKETPLACE_SELF_OPERATED_MER_ID'];
+    foreach (['TYPE', 'DRIVER', 'HOSTNAME', 'DATABASE', 'USERNAME', 'PASSWORD', 'HOSTPORT', 'CHARSET', 'PREFIX', 'DEBUG'] as $field) {
+        $allowed[] = 'DATABASE_' . $field;
+        $allowed[] = 'PHP_DATABASE_' . $field;
+    }
+    return $allowed;
+}
+
+/**
+ * Keep exactly the forwarded candidate keys: checker image defaults absent from the candidate environment are
+ * removed from getenv(), $_ENV and $_SERVER. $_ENV must be populated (EGPCS) or bare keys would be ignored here.
+ */
+function marketplace_pre_up_scope_environment(string|false $presentJson): void
+{
+    if (!str_contains((string)ini_get('variables_order'), 'E')) throw new RuntimeException('RELEASE_IDENTITY_INVALID');
+    $allowed = marketplace_pre_up_environment_keys();
+    $present = json_decode($presentJson ?: '', true, 4, JSON_THROW_ON_ERROR);
+    if (!is_array($present) || !array_is_list($present) || count(array_unique($present)) !== count($present)
+        || array_diff($present, $allowed) !== []) throw new RuntimeException('RELEASE_IDENTITY_INVALID');
+    foreach ($allowed as $key) {
+        if (!in_array($key, $present, true)) { putenv($key); unset($_ENV[$key], $_SERVER[$key]); }
+    }
+}
+
 if (defined('MARKETPLACE_PRE_UP_LIBRARY')) return;
 
 set_error_handler(static function (int $severity): bool { throw new RuntimeException('SCHEMA_UNAVAILABLE'); });
@@ -92,19 +124,7 @@ $temporary = null;
 try {
     if (PHP_SAPI !== 'cli' || posix_geteuid() !== 33) throw new RuntimeException('RELEASE_IDENTITY_INVALID');
     require '/var/www/vendor/autoload.php';
-    $allowed = ['APP_ENV', 'PHP_MARKETPLACE_PAYMENT_TEST_ENABLED', 'MARKETPLACE_PAYMENT_TEST_ENABLED',
-        'PHP_MARKETPLACE_ENABLED', 'PHP_MARKETPLACE_SELF_OPERATED_MER_ID'];
-    foreach (['TYPE', 'DRIVER', 'HOSTNAME', 'DATABASE', 'USERNAME', 'PASSWORD', 'HOSTPORT', 'CHARSET', 'PREFIX', 'DEBUG'] as $field) {
-        $allowed[] = 'DATABASE_' . $field;
-        $allowed[] = 'PHP_DATABASE_' . $field;
-    }
-    $present = json_decode(getenv('MARKETPLACE_PRE_UP_ENV_KEYS') ?: '', true, 4, JSON_THROW_ON_ERROR);
-    if (!is_array($present) || !array_is_list($present) || count(array_unique($present)) !== count($present)
-        || array_diff($present, $allowed) !== []) throw new RuntimeException('RELEASE_IDENTITY_INVALID');
-    // Remove checker image defaults absent from the actual candidate/service environment.
-    foreach ($allowed as $key) {
-        if (!in_array($key, $present, true)) { putenv($key); unset($_ENV[$key], $_SERVER[$key]); }
-    }
+    marketplace_pre_up_scope_environment(getenv('MARKETPLACE_PRE_UP_ENV_KEYS'));
     $raw = stream_get_contents(STDIN, 4097);
     if (!is_string($raw) || strlen($raw) < 1 || strlen($raw) > 4096 || !feof(STDIN)) {
         throw new RuntimeException('RELEASE_IDENTITY_INVALID');

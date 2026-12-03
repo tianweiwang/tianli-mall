@@ -71,9 +71,11 @@ final class RcrPdo extends PDO
 /** @return string|null the rejection reason, or null when accepted */
 function rcr_check(RcrPdo $pdo, string $dotenv, array $process = [], string $prefix = 'eb_'): ?string
 {
-    $keys = ['PHP_MARKETPLACE_ENABLED', 'PHP_MARKETPLACE_SELF_OPERATED_MER_ID'];
-    foreach ($keys as $key) putenv($key);
-    foreach ($process as $key => $value) putenv($key . '=' . $value);
+    $keys = ['PHP_MARKETPLACE_ENABLED', 'PHP_MARKETPLACE_SELF_OPERATED_MER_ID',
+        'MARKETPLACE_ENABLED', 'MARKETPLACE_SELF_OPERATED_MER_ID'];
+    foreach ($keys as $key) { putenv($key); unset($_ENV[$key]); }
+    // A process started with these values: getenv() and, under EGPCS, $_ENV.
+    foreach ($process as $key => $value) { putenv($key . '=' . $value); $_ENV[$key] = $value; }
     $path = tempnam(sys_get_temp_dir(), 'rcr-');
     file_put_contents($path, $dotenv);
     try {
@@ -87,7 +89,7 @@ function rcr_check(RcrPdo $pdo, string $dotenv, array $process = [], string $pre
         return $error->getMessage();
     } finally {
         unlink($path);
-        foreach ($keys as $key) putenv($key);
+        foreach ($keys as $key) { putenv($key); unset($_ENV[$key]); }
     }
 }
 
@@ -157,6 +159,56 @@ try {
     rcr_expect(rcr_check($pdo, $off) === $reason, 'CATALOG_QUERY_FAILURE_REJECTED');
     rcr_expect(rcr_check(new RcrPdo(), $off, [], 'eb`;') === $reason, 'UNSAFE_PREFIX_REJECTED');
 
+    // Same precedence as the application's think\Env: mounted .env, then the bare process key ($_ENV), then PHP_.
+    $pdo = new RcrPdo();
+    rcr_expect(rcr_check($pdo, "[MARKETPLACE]\nENABLED = false\n", ['MARKETPLACE_SELF_OPERATED_MER_ID' => '12']) === null
+        && $pdo->log[0][1] === [12], 'BARE_SELF_ID_ACCEPTED');
+    $pdo = new RcrPdo();
+    rcr_check($pdo, $off, ['MARKETPLACE_SELF_OPERATED_MER_ID' => '13', 'PHP_MARKETPLACE_SELF_OPERATED_MER_ID' => '14']);
+    rcr_expect($pdo->log[0][1] === [12], 'DOTENV_SELF_ID_OVER_PROCESS');
+    $pdo = new RcrPdo();
+    rcr_check($pdo, "[MARKETPLACE]\nENABLED = false\n",
+        ['MARKETPLACE_SELF_OPERATED_MER_ID' => '13', 'PHP_MARKETPLACE_SELF_OPERATED_MER_ID' => '14']);
+    rcr_expect($pdo->log[0][1] === [13], 'BARE_SELF_ID_OVER_PHP_PREFIX');
+    $pdo = new RcrPdo();
+    rcr_expect(rcr_check($pdo, "[MARKETPLACE]\nSELF_OPERATED_MER_ID = 12\n",
+        ['MARKETPLACE_ENABLED' => 'true', 'PHP_MARKETPLACE_ENABLED' => 'false']) === null
+        && ($pdo->catalogSql()[1] ?? null) === [], 'BARE_SWITCH_OVER_PHP_PREFIX');
+    rcr_expect(rcr_check(new RcrPdo(), "[MARKETPLACE]\nENABLED = false\n",
+        ['MARKETPLACE_SELF_OPERATED_MER_ID' => 'abc', 'PHP_MARKETPLACE_SELF_OPERATED_MER_ID' => '12']) === $reason,
+        'BAD_BARE_SELF_ID_REJECTED');
+
+    // The checker accepts and clears both forms, so a bare key reaches it and a checker default cannot leak in.
+    foreach (['MARKETPLACE_ENABLED', 'PHP_MARKETPLACE_ENABLED', 'MARKETPLACE_SELF_OPERATED_MER_ID',
+        'PHP_MARKETPLACE_SELF_OPERATED_MER_ID', 'MARKETPLACE_PAYMENT_TEST_ENABLED', 'PHP_MARKETPLACE_PAYMENT_TEST_ENABLED'] as $key) {
+        rcr_expect(in_array($key, marketplace_pre_up_environment_keys(), true), 'CHECKER_ACCEPTS_KEY:' . $key);
+    }
+    putenv('MARKETPLACE_ENABLED=true');
+    $_ENV['MARKETPLACE_ENABLED'] = 'true';
+    putenv('MARKETPLACE_SELF_OPERATED_MER_ID=12');
+    $_ENV['MARKETPLACE_SELF_OPERATED_MER_ID'] = '12';
+    marketplace_pre_up_scope_environment(json_encode(['APP_ENV', 'MARKETPLACE_SELF_OPERATED_MER_ID']));
+    rcr_expect(getenv('MARKETPLACE_SELF_OPERATED_MER_ID') === '12' && ($_ENV['MARKETPLACE_SELF_OPERATED_MER_ID'] ?? null) === '12',
+        'SCOPE_KEEPS_FORWARDED_BARE_KEY');
+    rcr_expect(getenv('MARKETPLACE_ENABLED') === false && !array_key_exists('MARKETPLACE_ENABLED', $_ENV),
+        'SCOPE_CLEARS_ABSENT_BARE_DEFAULT');
+    putenv('MARKETPLACE_SELF_OPERATED_MER_ID');
+    unset($_ENV['MARKETPLACE_SELF_OPERATED_MER_ID']);
+    $scopeReason = static function (string $json): ?string {
+        try { marketplace_pre_up_scope_environment($json); return null; } catch (RuntimeException $error) { return $error->getMessage(); }
+    };
+    rcr_expect($scopeReason(json_encode(['APP_ENV', 'PATH'])) === 'RELEASE_IDENTITY_INVALID', 'SCOPE_REJECTS_UNKNOWN_KEY');
+    rcr_expect($scopeReason(json_encode(['APP_ENV', 'APP_ENV'])) === 'RELEASE_IDENTITY_INVALID', 'SCOPE_REJECTS_DUPLICATE');
+    // Without E in variables_order think\Env would never see the bare keys; the checker refuses to run.
+    $probe = proc_open([PHP_BINARY, '-n', '-d', 'variables_order=GPCS', '-r',
+        'define("MARKETPLACE_PRE_UP_LIBRARY", true); require $argv[1];'
+        . ' try { marketplace_pre_up_scope_environment("[]"); echo "ACCEPTED"; } catch (RuntimeException $e) { echo $e->getMessage(); }',
+        $root . '/help/docker/marketplace-pre-up.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    rcr_expect(is_resource($probe), 'PROBE_STARTED');
+    $probeOutput = stream_get_contents($pipes[1]);
+    fclose($pipes[1]); fclose($pipes[2]); proc_close($probe);
+    rcr_expect($probeOutput === 'RELEASE_IDENTITY_INVALID', 'SCOPE_REQUIRES_ENV_SUPERGLOBAL');
+
     // The ownership roots are PublicCatalogQuery's own list, not a copy that can drift.
     $roots = (new ReflectionClassConstant(\app\services\marketplace\publiccatalog\PublicCatalogQuery::class, 'OWNED_ROOTS'))->getValue();
     rcr_expect($roots === MARKETPLACE_PRE_UP_OWNED_ROOTS, 'OWNED_ROOTS_MATCH_APPLICATION');
@@ -168,6 +220,8 @@ try {
     $rollback = strpos($source, '$pdo->rollBack();', (int)$call);
     rcr_expect($gate !== false && $call !== false && $gate < $call && $rollback !== false, 'MAIN_RUNS_CHECK_IN_TRANSACTION');
     rcr_expect(str_contains($source, "'CATALOG_UNAVAILABLE'"), 'MAIN_REPORTS_REASON');
+    rcr_expect(str_contains($source, "marketplace_pre_up_scope_environment(getenv('MARKETPLACE_PRE_UP_ENV_KEYS'));"),
+        'MAIN_SCOPES_ENVIRONMENT');
 
     echo json_encode(['status' => 'PASS', 'assertions' => $assertions, 'mysql_catalog_query' => 'NOT RUN',
         'checker_image_run' => 'NOT RUN'], JSON_THROW_ON_ERROR) . "\n";

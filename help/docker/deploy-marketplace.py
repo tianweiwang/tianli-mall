@@ -27,8 +27,10 @@ FAILURES = {'SCHEMA_UNAVAILABLE', 'SCHEMA_INCOMPATIBLE', 'RELEASE_IDENTITY_INVAL
 DB_FIELDS = ('TYPE', 'DRIVER', 'HOSTNAME', 'DATABASE', 'USERNAME', 'PASSWORD', 'HOSTPORT', 'CHARSET', 'PREFIX', 'DEBUG')
 # Process-level test-payment switches: Think Env reads the PHP_ form, $_ENV the bare form.
 PAYMENT_TEST_KEYS = ('PHP_MARKETPLACE_PAYMENT_TEST_ENABLED', 'MARKETPLACE_PAYMENT_TEST_ENABLED')
-# Process-level catalog settings the checker reads with think\Env, as PublicCatalogQuery does.
-CATALOG_KEYS = ('PHP_MARKETPLACE_ENABLED', 'PHP_MARKETPLACE_SELF_OPERATED_MER_ID')
+# Process-level catalog settings the checker reads with think\Env, as PublicCatalogQuery does: the bare form
+# through $_ENV (EGPCS, pinned below), the PHP_ form as getenv() fallback. Both forms are forwarded.
+CATALOG_KEYS = ('PHP_MARKETPLACE_ENABLED', 'MARKETPLACE_ENABLED',
+                'PHP_MARKETPLACE_SELF_OPERATED_MER_ID', 'MARKETPLACE_SELF_OPERATED_MER_ID')
 ENV_KEYS = ({'APP_ENV', *PAYMENT_TEST_KEYS, *CATALOG_KEYS}
             | {prefix + field for prefix in ('DATABASE_', 'PHP_DATABASE_') for field in DB_FIELDS})
 
@@ -306,7 +308,7 @@ def check_target(args, manifest, inputs, environment):
                '--entrypoint', '/usr/local/bin/php', '--workdir', '/var/www']
     for key in sorted(environment) + ['MARKETPLACE_PRE_UP_ENV_KEYS']:
         command += ['-e', key]
-    command += [args.checker_image, '-d', 'auto_prepend_file=', '-d', 'auto_append_file=', '-d', 'open_basedir=', '-d', 'opcache.enable_cli=0',
+    command += [args.checker_image, '-d', 'variables_order=EGPCS', '-d', 'auto_prepend_file=', '-d', 'auto_append_file=', '-d', 'open_basedir=', '-d', 'opcache.enable_cli=0',
                 '-d', 'display_errors=0', '-d', 'display_startup_errors=0', '-d', 'log_errors=0', '/opt/marketplace-pre-up.php']
     container = None
     try:

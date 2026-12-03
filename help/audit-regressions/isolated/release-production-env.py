@@ -79,6 +79,34 @@ def inputs(service=None, tmpfs=None):
     return None
 
 
+def checker_command(environment):
+    """Return the docker create argv check_target builds; nothing is started."""
+    seen = []
+
+    class Stop(Exception):
+        pass
+
+    def fake_invoke(argv, **_):
+        seen.append(argv)
+        raise Stop()
+
+    args = type('Args', (), {'docker': 'docker-not-invoked', 'checker_image': 'sha256:' + 'c' * 64})()
+    original = deploy.invoke
+    deploy.invoke = fake_invoke
+    try:
+        deploy.check_target(args, b'{}', ('type=bind,source=/x,target=/run/application/.env,readonly', ['net'], None),
+                            environment)
+    except Stop:
+        pass
+    finally:
+        deploy.invoke = original
+    return seen[0]
+
+
+def paired(argv, flag, value):
+    return any(argv[i] == flag and argv[i + 1] == value for i in range(len(argv) - 1))
+
+
 def mounted(target, kind='bind'):
     return lambda volumes: [*volumes, {'type': kind, 'source': str(ROOT), 'target': target}]
 
@@ -135,10 +163,19 @@ try:
     # The checker's catalog readiness reason survives, and the catalog keys it reads reach it.
     expect('CATALOG_UNAVAILABLE' in deploy.FAILURES, 'CATALOG_REASON_IS_A_KNOWN_FAILURE')
     expect(deploy.Rejected('CATALOG_UNAVAILABLE').reason == 'CATALOG_UNAVAILABLE', 'CATALOG_REASON_KEPT')
+    # think\Env reads the bare form from $_ENV before the PHP_ form, so both forms reach the checker.
     catalog = deploy.effective_environment(
-        image('PHP_MARKETPLACE_SELF_OPERATED_MER_ID=7', 'PHP_MARKETPLACE_ENABLED=true'),
+        image('PHP_MARKETPLACE_SELF_OPERATED_MER_ID=7', 'PHP_MARKETPLACE_ENABLED=true', 'MARKETPLACE_ENABLED=false'),
         {'PHP_MARKETPLACE_ENABLED': None, 'MARKETPLACE_SELF_OPERATED_MER_ID': '9'})
-    expect(catalog == {'PHP_MARKETPLACE_SELF_OPERATED_MER_ID': '7'}, 'CATALOG_KEYS_FORWARDED')
+    expect(catalog == {'PHP_MARKETPLACE_SELF_OPERATED_MER_ID': '7', 'MARKETPLACE_SELF_OPERATED_MER_ID': '9',
+                       'MARKETPLACE_ENABLED': 'false'}, 'CATALOG_KEYS_FORWARDED')
+    for key in ('MARKETPLACE_ENABLED', 'PHP_MARKETPLACE_ENABLED', 'MARKETPLACE_SELF_OPERATED_MER_ID',
+                'PHP_MARKETPLACE_SELF_OPERATED_MER_ID'):
+        expect(key in deploy.ENV_KEYS, 'CATALOG_KEY_FORWARDABLE:' + key)
+    # The checker reads bare keys through $_ENV; pin EGPCS so a checker php.ini cannot silently drop them.
+    command = checker_command({'APP_ENV': 'production', 'MARKETPLACE_SELF_OPERATED_MER_ID': '9'})
+    expect(paired(command, '-d', 'variables_order=EGPCS'), 'CHECKER_VARIABLES_ORDER_PINNED')
+    expect(paired(command, '-e', 'MARKETPLACE_SELF_OPERATED_MER_ID'), 'CHECKER_RECEIVES_BARE_SELF_ID')
 
     # Positive controls: the shipped release Compose result, with and without an explicit false switch.
     expect(rejected({'APP_ENV': 'production'}) is None, 'PRODUCTION_ACCEPTED')
