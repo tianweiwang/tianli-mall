@@ -37,6 +37,44 @@ class StoreOrderDao extends BaseDao
         return StoreOrder::class;
     }
 
+
+    /** Selected legacy headers only; invoked after the owned reader has committed. No root re-selection. */
+    public function materializeSelectedLegacyOrders(array $headers,string $view):array
+    {
+        if(!array_is_list($headers)||!in_array($view,['customer_list','platform_list','mobile_list','customer_detail','platform_detail','mobile_detail'],true))
+            throw new \crmeb\exceptions\AuthUnavailableException();
+        $prototype=new StoreOrder();$models=[];$ids=[];
+        foreach($headers as$header){
+            if(!is_array($header)||!array_key_exists('marketplace_trade_version',$header)
+                ||!\app\services\marketplace\order\MarketplaceTradePolicy::savedOrderIsLegacy($header))
+                throw new \crmeb\exceptions\AuthUnavailableException();
+            foreach($header as$value)if($value!==null&&!is_string($value)&&!is_int($value))throw new \crmeb\exceptions\AuthUnavailableException();
+            $id=$header['id']??null;
+            if((!is_int($id)&&(!is_string($id)||preg_match('/\A[1-9][0-9]{0,9}\z/D',$id)!==1))
+                ||(int)$id<1||(int)$id>4294967295||isset($ids[(int)$id]))throw new \crmeb\exceptions\AuthUnavailableException();
+            $ids[(int)$id]=true;$models[]=$prototype->newInstance($header);
+        }
+        if($models===[])return [];
+        switch($view){
+            case 'customer_list':$with=['user','spread','refund'];break;
+            case 'platform_list':$with=['user','spread','refund','split'=>static function($query){$query->field('id,pid');},'pink','invoice','division'];break;
+            case 'mobile_list':$with=['user','spread','refund','pink'];break;
+            case 'customer_detail':case 'mobile_detail':$with=['split','invoice','user'];break;
+            case 'platform_detail':$with=['refund','invoice'];break;
+            default:throw new \crmeb\exceptions\AuthUnavailableException();
+        }
+        if(str_ends_with($view,'_detail')){
+            if(count($models)!==1)throw new \crmeb\exceptions\AuthUnavailableException();
+            $prototype->eagerlyResult($models[0],$with);
+        }else $prototype->eagerlyResultSet($models,$with);
+        foreach($models as$index=>$model){
+            $actual=$model->getData();
+            foreach($headers[$index] as$field=>$value)if(!array_key_exists($field,$actual)||$actual[$field]!==$value)
+                throw new \crmeb\exceptions\AuthUnavailableException();
+        }
+        return $models;
+    }
+
     /**
      * 订单搜索
      * @param array $where
@@ -232,7 +270,7 @@ class StoreOrderDao extends BaseDao
      */
     public function getMonthCount(array $where, string $month)
     {
-        return $this->search($where)->whereMonth('add_time', $month)->count();
+        return $this->commercialSearch($where)->whereMonth('add_time', $month)->count();
     }
 
     /**
@@ -267,11 +305,104 @@ class StoreOrderDao extends BaseDao
      * @throws \think\db\exception\DbException
      * @throws \think\db\exception\ModelNotFoundException
      */
-    public function getOrderList(array $where, array $field, int $page = 0, int $limit = 0, array $with = [], $order = 'add_time DESC,id DESC')
+    public function getOrderList(array $where, array $field, int $page = 0, int $limit = 0, array $with = [], $order = 'add_time DESC,id DESC', ?int $marketplaceUid = null, bool $legacyOnly = false)
     {
-        return $this->search($where)->field($field)->with(array_merge(['user', 'spread', 'refund'], $with))->when($page && $limit, function ($query) use ($page, $limit) {
+        $query=$this->commercialRoots($this->visibleMarketplaceList($this->search($where),$marketplaceUid));
+        if($legacyOnly)$query=$this->legacyOrderReads($query);
+        return $query->field($field)->with(array_merge(['user', 'spread', 'refund'], $with))->when($page && $limit, function ($query) use ($page, $limit) {
             $query->page($page, $limit);
         })->order($order)->select()->toArray();
+    }
+
+    /** Same pre-pagination commercial-root visibility for platform/customer/mobile counts. */
+    public function countVisibleMarketplaceList(array $where,?int $uid=null):int
+    {
+        return $this->visibleMarketplaceList($this->commercialSearch($where,false),$uid)->count();
+    }
+
+    /** Commercial reads only; never apply this predicate to an old writer's complete selection. */
+    private function commercialRoots($query)
+    {
+        return $query->where(function ($commercial) {
+            $commercial->whereNull('marketplace_trade_version')->whereOr('marketplace_trade_version', 0)
+                ->whereOr(function ($root) {
+                    $root->where('marketplace_trade_version', 1)->where('pid', 0);
+                });
+        });
+    }
+
+    /** Only explicitly unadapted read callers use this; old write selections stay complete. */
+    private function legacyOrderReads($query)
+    {
+        return $query->where(function($legacy){
+            $legacy->whereNull('marketplace_trade_version')->whereOr('marketplace_trade_version',0);
+        });
+    }
+
+    public function commercialSearch(array $where = [], bool $search = false)
+    {
+        $raw=$where['status']??'';$code=null;
+        foreach([0,1,2,3,4,5,6,7,9,-1,-2,-3,-4] as$known)if($raw===$known||$raw===(string)$known){$code=$known;break;}
+        if($code===null)return $this->commercialRoots($this->search($where,$search));
+        // Only this explicit commercial read boundary replaces status; the old complete writer search is unchanged.
+        unset($where['status']);$query=$this->search($where,$search)->alias('o');
+        if($code===1&&isset($where['shipping_type']))$query->where('shipping_type',1);
+        $predicate=(new \app\dao\marketplace\order\MarketplaceOrderFulfillmentDao())->commercialStatusPredicate($code);
+        return $this->commercialRoots($query)->whereRaw($predicate);
+    }
+    public function commercialCount(array $where = [], bool $search = true)
+    {
+        return $this->commercialSearch($where, $search)->count();
+    }
+
+    public function commercialSum(array $where, string $field, bool $search = false)
+    {
+        if ($search) {
+            return $this->commercialSearch($where)->sum($field);
+        } else {
+            return $this->commercialRoots($this->getModel()->where($where))->sum($field);
+        }
+    }
+
+    public function commercialTogether(array $where, string $field, string $together = 'sum')
+    {
+        if (!in_array($together, ['sum', 'max', 'min', 'avg'])) {
+            return 0;
+        }
+        return $this->commercialSearch($where)->{$together}($field);
+    }
+
+    public function commercialColumn(array $where, string $field, string $key = '', string $group = '')
+    {
+        return $this->commercialSearch($where)->when($group, function ($query) use ($group) {
+            $query->group($group);
+        })->column($field, $key);
+    }
+
+    public function getCommercialDistinctCount(array $where, $field, bool $search = true)
+    {
+        if ($search) {
+            return $this->commercialSearch($where)->field('COUNT(distinct(' . $field . ')) as count')->select()->toArray()[0]['count'] ?? 0;
+        } else {
+            return $this->commercialRoots($this->getModel()->where($where))->field('COUNT(distinct(' . $field . ')) as count')->select()->toArray()[0]['count'] ?? 0;
+        }
+    }
+
+    /** Full original selection, without page/limit or a silent version filter. */
+    public function hasNonLegacyOrderSelection(array $where):bool
+    {
+        return $this->search($where)->whereNotNull('marketplace_trade_version')
+            ->where('marketplace_trade_version','<>',0)->count()>0;
+    }
+
+    private function visibleMarketplaceList($query,?int $uid)
+    {
+        if($uid===null)return $query;
+        if($uid<1 || $uid>2147483647)throw new \crmeb\exceptions\AuthUnavailableException();
+        return $query->where(function($visible)use($uid){
+            $visible->whereNull('marketplace_trade_version')->whereOr('marketplace_trade_version',0)
+                ->whereOr(function($owned)use($uid){$owned->where('marketplace_trade_version',1)->where('uid',$uid);});
+        });
     }
 
     /**
@@ -334,7 +465,7 @@ class StoreOrderDao extends BaseDao
      */
     public function orderAddTimeList($datebefor, $dateafter, $timeType = "week")
     {
-        return $this->getModel()->where('add_time', 'between time', [$datebefor, $dateafter])->where('paid', 1)->where('refund_status', 0)->whereIn('pid', [-1, 0])
+        return $this->commercialRoots($this->getModel())->where('add_time', 'between time', [$datebefor, $dateafter])->where('paid', 1)->where('refund_status', 0)->whereIn('pid', [-1, 0])
             ->when($timeType, function ($query) use ($timeType) {
                 $timeUnix = "%w";
                 switch ($timeType) {
@@ -369,7 +500,7 @@ class StoreOrderDao extends BaseDao
      */
     public function preTotalFind($pre_datebefor, $pre_dateafter)
     {
-        return $this->getModel()->where('add_time', 'between time', [$pre_datebefor, $pre_dateafter])
+        return $this->commercialRoots($this->getModel())->where('add_time', 'between time', [$pre_datebefor, $pre_dateafter])
             ->field("count(*) as count,sum(pay_price) as price")
             ->find();
     }
@@ -382,7 +513,7 @@ class StoreOrderDao extends BaseDao
      */
     public function nowOrderList($now_datebefor, $now_dateafter, $timeType = "week")
     {
-        return $this->getModel()->where('add_time', 'between time', [$now_datebefor, $now_dateafter])->where('paid', 1)->where('refund_status', 0)->whereIn('pid', [-1, 0])
+        return $this->commercialRoots($this->getModel())->where('add_time', 'between time', [$now_datebefor, $now_dateafter])->where('paid', 1)->where('refund_status', 0)->whereIn('pid', [-1, 0])
             ->when($timeType, function ($query) use ($timeType) {
                 $timeUnix = "%w";
                 switch ($timeType) {
@@ -409,7 +540,7 @@ class StoreOrderDao extends BaseDao
      */
     public function storeOrderCount()
     {
-        return $this->search(['paid' => 1, 'is_del' => 0, 'refund_status' => 0, 'status' => 1, 'shipping_type' => 1, 'pid' => 0])->count();
+        return $this->commercialSearch(['paid' => 1, 'is_del' => 0, 'refund_status' => 0, 'status' => 1, 'shipping_type' => 1, 'pid' => 0])->count();
     }
 
     /**
@@ -419,7 +550,7 @@ class StoreOrderDao extends BaseDao
      */
     public function todaySales($time)
     {
-        return $this->search(['paid' => 1, 'refund_status' => 0, 'time' => $time ?: 'today', 'timekey' => 'pay_time', 'pid' => 0])->sum('pay_price');
+        return $this->commercialSearch(['paid' => 1, 'refund_status' => 0, 'time' => $time ?: 'today', 'timekey' => 'pay_time', 'pid' => 0])->sum('pay_price');
     }
 
     /**
@@ -429,7 +560,7 @@ class StoreOrderDao extends BaseDao
      */
     public function thisWeekSales($time)
     {
-        return $this->search(['paid' => 1, 'refund_status' => 0, 'time' => $time ?: 'week', 'timeKey' => 'pay_time', 'pid' => 0])->sum('pay_price');
+        return $this->commercialSearch(['paid' => 1, 'refund_status' => 0, 'time' => $time ?: 'week', 'timeKey' => 'pay_time', 'pid' => 0])->sum('pay_price');
     }
 
     /**
@@ -438,7 +569,7 @@ class StoreOrderDao extends BaseDao
      */
     public function totalSales($time)
     {
-        return $this->search(['paid' => 1, 'refund_status' => 0, 'time' => $time ?: 'today', 'timekey' => 'pay_time', 'pid' => 0])->sum('pay_price');
+        return $this->commercialSearch(['paid' => 1, 'refund_status' => 0, 'time' => $time ?: 'today', 'timekey' => 'pay_time', 'pid' => 0])->sum('pay_price');
     }
 
     public function newOrderUpdates($newOrderId)
@@ -455,9 +586,9 @@ class StoreOrderDao extends BaseDao
     {
         switch ($week) {
             case 1:
-                return $this->search(['time' => $time ?: 'today', 'timeKey' => 'add_time', 'paid' => 1, 'refund_status' => 0, 'pid' => 0])->count();
+                return $this->commercialSearch(['time' => $time ?: 'today', 'timeKey' => 'add_time', 'paid' => 1, 'refund_status' => 0, 'pid' => 0])->count();
             case 2:
-                return $this->search(['time' => $time ?: 'week', 'timeKey' => 'add_time', 'paid' => 1, 'refund_status' => 0, 'pid' => 0])->count();
+                return $this->commercialSearch(['time' => $time ?: 'week', 'timeKey' => 'add_time', 'paid' => 1, 'refund_status' => 0, 'pid' => 0])->count();
         }
     }
 
@@ -492,7 +623,7 @@ class StoreOrderDao extends BaseDao
      */
     public function getStairOrderList(array $where, string $field, int $page, int $limit, array $with = [])
     {
-        return $this->search($where)->with($with)->field($field)->page($page, $limit)->order('id DESC')->select()->toArray();
+        return $this->commercialSearch($where)->with($with)->field($field)->page($page, $limit)->order('id DESC')->select()->toArray();
     }
 
     /**
@@ -503,7 +634,7 @@ class StoreOrderDao extends BaseDao
      */
     public function getOrderDataPriceCount(array $where, array $field, int $page, int $limit)
     {
-        return $this->search($where)
+        return $this->commercialSearch($where)
             ->field($field)->group("FROM_UNIXTIME(add_time, '%Y-%m-%d')")
             ->order('add_time DESC')->page($page, $limit)->select()->toArray();
     }
@@ -516,7 +647,7 @@ class StoreOrderDao extends BaseDao
      */
     public function chartTimePrice($start, $stop)
     {
-        return $this->search(['pid' => 0, 'is_del' => 0, 'paid' => 1, 'refund_status' => [0, 3]])
+        return $this->commercialSearch(['pid' => 0, 'is_del' => 0, 'paid' => 1, 'refund_status' => [0, 3]])
             ->where('add_time', '>=', $start)
             ->where('add_time', '<', $stop)
             ->field('sum(pay_price) as num,FROM_UNIXTIME(add_time, \'%Y-%m-%d\') as time')
@@ -532,7 +663,7 @@ class StoreOrderDao extends BaseDao
      */
     public function chartTimeNumber($start, $stop)
     {
-        return $this->search(['pid' => 0, 'is_del' => 0, 'paid' => 1, 'refund_status' => [0, 3]])
+        return $this->commercialSearch(['pid' => 0, 'is_del' => 0, 'paid' => 1, 'refund_status' => [0, 3]])
             ->where('add_time', '>=', $start)
             ->where('add_time', '<', $stop)
             ->field('count(id) as num,FROM_UNIXTIME(add_time, \'%Y-%m-%d\') as time')
@@ -570,6 +701,7 @@ class StoreOrderDao extends BaseDao
     public function getOrderUnPaidList(array $field = ['*'])
     {
         return $this->getModel()->where(['paid' => 0, 'is_cancel' => 0, 'is_del' => 0, 'status' => 0, 'refund_status' => 0])
+            ->whereRaw('(`marketplace_trade_version` IS NULL OR `marketplace_trade_version` = 0)')
             ->where('pay_type', '<>', 'offline')->field($field)->select();
     }
 
@@ -580,7 +712,7 @@ class StoreOrderDao extends BaseDao
     public function getOrderMoneyByTime(array $where)
     {
         if (isset($where['day'])) {
-            return $this->getModel()->where(['refund_status' => 0, 'paid' => 1])->whereDay('add_time', date("Y-m-d", strtotime($where['day'])))->sum('pay_price');
+            return $this->commercialRoots($this->getModel())->where(['refund_status' => 0, 'paid' => 1])->whereDay('add_time', date("Y-m-d", strtotime($where['day'])))->sum('pay_price');
         }
         return 0;
     }
@@ -595,7 +727,7 @@ class StoreOrderDao extends BaseDao
      */
     public function getTrendData($time, $type, $timeType, $str)
     {
-        return $this->getModel()->when($type != '', function ($query) use ($type) {
+        return $this->commercialRoots($this->getModel())->when($type != '', function ($query) use ($type) {
             $query->where('channel_type', $type);
         })->where(function ($query) use ($time) {
             if ($time[0] == $time[1]) {
@@ -616,7 +748,7 @@ class StoreOrderDao extends BaseDao
      */
     public function getRegion($time, $userType)
     {
-        return $this->getModel()->when($userType != '', function ($query) use ($userType) {
+        return $this->commercialRoots($this->getModel())->when($userType != '', function ($query) use ($userType) {
             $query->where('channel_type', $userType);
         })->where(function ($query) use ($time) {
             if ($time[0] == $time[1]) {
@@ -639,7 +771,7 @@ class StoreOrderDao extends BaseDao
      */
     public function getProductTrend($time, $timeType, $field, $str, $orderStatus = '')
     {
-        return $this->getModel()->where(function ($query) use ($field, $orderStatus) {
+        return $this->commercialRoots($this->getModel())->where(function ($query) use ($field, $orderStatus) {
             if ($field == 'pay_time') {
                 $query->where('paid', 1)->where('pid', '>=', 0);
             } elseif ($field == 'refund_reason_time') {
@@ -668,7 +800,7 @@ class StoreOrderDao extends BaseDao
      */
     public function getDayTotalMoney(array $where, string $sumField)
     {
-        return $this->search($where)
+        return $this->commercialSearch($where)
             ->when(isset($where['timeKey']), function ($query) use ($where) {
                 $query->whereBetweenTime('pay_time', $where['timeKey']['start_time'], $where['timeKey']['end_time']);
             })
@@ -682,7 +814,7 @@ class StoreOrderDao extends BaseDao
      */
     public function getDayOrderCount(array $where, string $countField = "*")
     {
-        return $this->search($where)
+        return $this->commercialSearch($where)
             ->when(isset($where['timeKey']), function ($query) use ($where) {
                 $query->whereBetweenTime('pay_time', $where['timeKey']['start_time'], $where['timeKey']['end_time']);
             })
@@ -696,7 +828,7 @@ class StoreOrderDao extends BaseDao
      */
     public function getDayGroupMoney(array $where, string $sumField, string $group)
     {
-        return $this->search($where)
+        return $this->commercialSearch($where)
             ->when(isset($where['timeKey']), function ($query) use ($where, $sumField, $group) {
                 $query->whereBetweenTime('pay_time', $where['timeKey']['start_time'], $where['timeKey']['end_time']);
                 $timeUinx = "%H";
@@ -724,7 +856,7 @@ class StoreOrderDao extends BaseDao
      */
     public function getOrderGroupCount(array $where, string $sumField = "*")
     {
-        return $this->search($where)
+        return $this->commercialSearch($where)
             ->when(isset($where['timeKey']), function ($query) use ($where, $sumField) {
                 $query->whereBetweenTime('pay_time', $where['timeKey']['start_time'], $where['timeKey']['end_time']);
                 $timeUinx = "%H";
@@ -751,7 +883,7 @@ class StoreOrderDao extends BaseDao
      */
     public function getPayOrderPeople($where)
     {
-        return $this->search($where)
+        return $this->commercialSearch($where)
             ->when(isset($where['timeKey']), function ($query) use ($where) {
                 $query->whereBetweenTime('pay_time', $where['timeKey']['start_time'], $where['timeKey']['end_time']);
             })
@@ -766,7 +898,7 @@ class StoreOrderDao extends BaseDao
      */
     public function getPayOrderGroupPeople($where)
     {
-        return $this->search($where)
+        return $this->commercialSearch($where)
             ->when(isset($where['timeKey']), function ($query) use ($where) {
                 $query->whereBetweenTime('pay_time', $where['timeKey']['start_time'], $where['timeKey']['end_time']);
                 if ($where['timeKey']['days'] == 1) {
@@ -805,7 +937,7 @@ class StoreOrderDao extends BaseDao
         $where['is_del'] = 0;
         $where['shipping_type'] = 1;
         $where['is_system_del'] = 0;
-        return $this->search($where)->field($filed)->select()->toArray();
+        return $this->commercialSearch($where)->field($filed)->select()->toArray();
     }
 
     /**
@@ -818,7 +950,7 @@ class StoreOrderDao extends BaseDao
      */
     public function getOrderListByWhere(array $where, $field = "*")
     {
-        return $this->search($where)->field($field)->select()->toArray();
+        return $this->commercialSearch($where)->field($field)->select()->toArray();
     }
 
     /**批量修改订单
@@ -900,9 +1032,14 @@ class StoreOrderDao extends BaseDao
      */
     public function getOutOrderList(array $where, array $field, int $page = 0, int $limit = 0, array $with = [], string $order = 'add_time DESC,id DESC'): array
     {
-        return $this->search($where)->field($field)->with($with)->when($page && $limit, function ($query) use ($page, $limit) {
+        return $this->legacyOrderReads($this->commercialSearch($where))->field($field)->with($with)->when($page && $limit, function ($query) use ($page, $limit) {
             $query->page($page, $limit);
         })->order($order)->select()->toArray();
+    }
+
+    public function countLegacyOutOrderList(array $where):int
+    {
+        return $this->legacyOrderReads($this->commercialSearch($where,true))->count();
     }
 
     /**
@@ -1099,7 +1236,7 @@ class StoreOrderDao extends BaseDao
      */
     public function divisionStatistics($field, $time, $page, $limit, $sort, $order)
     {
-        $model = $this->getModel()
+        $model = $this->commercialRoots($this->getModel())
             ->where('paid', 1)
             ->where('pid', '>=', 0)
             ->where('refund_status', 0)

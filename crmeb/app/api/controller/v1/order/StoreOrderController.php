@@ -11,6 +11,9 @@
 namespace app\api\controller\v1\order;
 
 use app\Request;
+use app\services\marketplace\order\MarketplaceOrderInput;
+use app\services\marketplace\order\MarketplaceOrderCreateServices;
+use app\services\marketplace\order\MarketplaceTradePolicy;
 use app\services\pay\PayServices;
 use app\services\shipping\ExpressServices;
 use app\services\system\admin\SystemAdminServices;
@@ -35,6 +38,8 @@ use app\services\pay\YuePayServices;
 use app\services\product\product\StoreProductReplyServices;
 use app\services\shipping\ShippingTemplatesServices;
 use crmeb\services\CacheService;
+use crmeb\exceptions\ApiException;
+use crmeb\exceptions\AuthUnavailableException;
 use Psr\SimpleCache\InvalidArgumentException;
 use think\db\exception\DataNotFoundException;
 use think\db\exception\DbException;
@@ -99,7 +104,18 @@ class StoreOrderController
      */
     public function confirm(Request $request, ShippingTemplatesServices $services)
     {
-        if (!$services->get(1, ['id'])) {
+        if(MarketplaceTradePolicy::active()){
+            $raw=$request->param(false);
+            if(!is_array($raw))throw new ApiException('参数错误');
+            $choice=MarketplaceOrderInput::confirm($raw);
+            MarketplaceTradePolicy::preview($raw,$choice);
+            $uid=(int)$request->uid();$user=$request->user()->toArray();
+            if((int)($user['uid']??0)!==$uid)throw new AuthUnavailableException();
+            $data=$this->services->getOrderConfirmData($user,$choice['cartId'],$choice['new'],$choice['addressId'],
+                $choice['shipping_type'],$choice['is_gift'],$choice);
+            return app('json')->success(app()->make(\app\services\marketplace\PublicCatalogServices::class)->quoteOutput($data,$uid));
+        }
+        if (!\app\services\marketplace\freight\MerchantFreightPolicy::enabled() && !$services->get(1, ['id'])) {
             return app('json')->fail('默认运费模板未配置，无法下单');
         }
         [$cartId, $new, $addressId, $shipping_type, $is_gift] = $request->postMore([
@@ -113,7 +129,7 @@ class StoreOrderController
             return app('json')->fail('请提交购买的商品');
         }
         $user = $request->user()->toArray();
-        return app('json')->success($this->services->getOrderConfirmData($user, $cartId, !!$new, $addressId, (int)$shipping_type, (int)$is_gift));
+        return app('json')->success(app()->make(\app\services\marketplace\PublicCatalogServices::class)->quoteOutput($this->services->getOrderConfirmData($user, $cartId, !!$new, $addressId, (int)$shipping_type, (int)$is_gift),(int)$request->uid()));
     }
 
     /**
@@ -127,8 +143,32 @@ class StoreOrderController
     {
         if (!$key) return app('json')->fail('参数错误');
         $uid = $request->uid();
-        if ($this->services->be(['order_id|unique' => $key, 'uid' => $uid, 'is_del' => 0]))
-            return app('json')->status('extend_order', '订单不存在', ['orderId' => $key, 'key' => $key]);
+        // Inspect only the original order table before depending on new schema, config or cache.
+        $saved=$this->services->getOne(['order_id|unique'=>$key,'uid'=>$uid,'is_del'=>0]);
+        if($saved){
+            if(MarketplaceTradePolicy::savedOrderIsLegacy($saved->toArray()))return app('json')->status('extend_order','订单不存在',['orderId'=>$key,'key'=>$key]);
+            $confirmationKey=(string)$saved['unique'];
+            $result=app()->make(MarketplaceOrderCreateServices::class)->lookupConfirmation((int)$uid,$confirmationKey);
+            if($result['state']!=='created'||$result['key']!==$confirmationKey||$result['orderId']!==$saved['order_id'])
+                throw new AuthUnavailableException();
+            return app('json')->status('SUCCESS','订单已创建',$result);
+        }
+        $marketplace=MarketplaceTradePolicy::active()||$this->services->hasMarketplaceConfirmation((int)$uid,(string)$key);
+        if($marketplace){
+            $raw=$request->param(false);
+            if(!is_array($raw))throw new ApiException('参数错误');
+            $options=MarketplaceOrderInput::computed($raw);
+            MarketplaceTradePolicy::preview($raw,$options);
+            $cartGroup=$this->services->getCacheOrderInfo((int)$uid,(string)$key);
+            if(!$cartGroup)throw new ApiException('订单已过期,请刷新当前页面');
+            if(($cartGroup['marketplace_confirmation_version']??null)!==MarketplaceTradePolicy::CONFIRMATION_VERSION)throw new ApiException('请按店铺重新确认商品');
+            if(array_key_exists('mer_id',$raw)&&MarketplaceOrderInput::unsigned($raw['mer_id'],'mer_id')!==$cartGroup['mer_id'])throw new ApiException('请重新确认结算店铺');
+            $result=$computedServices->setParamData([])->computedOrder((int)$uid,$request->user()->toArray(),$cartGroup,
+                $options['addressId'],$options['payType'],false,0,false,$options['shipping_type'],$options['is_gift'],true);
+            foreach(['marketplace_confirmation_version','mer_id','source_kind','store']as$field)$result[$field]=$cartGroup[$field];
+            $result['marketplace_create_enabled']=MarketplaceTradePolicy::v1CreateEnabled();
+            return app('json')->status('NONE','操作成功',$result);
+        }
         list($addressId, $couponId, $payType, $useIntegral, $mark, $combinationId, $pinkId, $seckill_id, $bargainId, $shipping_type, $is_gift) = $request->postMore([
             'addressId',
             'couponId',
@@ -157,6 +197,23 @@ class StoreOrderController
             return app('json')->fail('获取失败');
     }
 
+    /** Result lookup stays available for the authenticated owner without opening creation. */
+    public function confirmation(Request $request, MarketplaceOrderCreateServices $services, $key)
+    {
+        $uid=(int)$request->uid();
+        $user=$request->user()->toArray();
+        if($uid<1 || (int)($user['uid']??0)!==$uid)throw new AuthUnavailableException();
+        return app('json')->success($services->lookupConfirmation($uid,(string)$key));
+    }
+
+    /** Restore only this owner's original V1 confirmation; durable results take precedence. */
+    public function restoreConfirmation(Request $request, MarketplaceOrderCreateServices $services, $key)
+    {
+        $uid=(int)$request->uid();$user=$request->user()->toArray();
+        if($uid<1||(int)($user['uid']??0)!==$uid)throw new AuthUnavailableException();
+        return app('json')->success($services->restoreConfirmation($uid,(string)$key,$user,$request->post(false)));
+    }
+
     /**
      * 订单创建
      * @param Request $request
@@ -171,7 +228,16 @@ class StoreOrderController
     {
         if (!$key) return app('json')->fail('参数错误');
         $userInfo = $request->user()->toArray();
-        if ($checkOrder = $this->services->getOne(['order_id|unique' => $key, 'uid' => $userInfo['uid'], 'is_del' => 0]))
+        $uid=(int)$request->uid();
+        if((int)($userInfo['uid']??0)!==$uid)throw new AuthUnavailableException();
+        $checkOrder=$this->services->getOne(['order_id|unique'=>$key,'uid'=>$uid,'is_del'=>0]);
+        if(($checkOrder&&!MarketplaceTradePolicy::savedOrderIsLegacy($checkOrder->toArray()))||(!$checkOrder&&MarketplaceTradePolicy::active())
+            ||$this->services->hasMarketplaceConfirmation($uid,(string)$key)){
+            $order=app()->make(MarketplaceOrderCreateServices::class)->create($uid,(string)$key,$request->post(false));
+            $orderId=$order['order_id'];
+            return app('json')->status('success','订单创建成功',compact('orderId','key'));
+        }
+        if ($checkOrder)
             return app('json')->status('extend_order', '订单已创建，请点击查看完成支付', ['orderId' => $checkOrder['order_id'], 'key' => $key]);
         [$addressId, $couponId, $payType, $useIntegral, $mark, $combinationId, $pinkId, $seckillId, $bargainId, $shipping_type, $real_name, $phone, $storeId, $news, $invoice_id, $advanceId, $customForm, $is_gift, $gift_mark] = $request->postMore([
             [['addressId', 'd'], 0],
@@ -213,8 +279,15 @@ class StoreOrderController
         list($uni) = $request->postMore([
             ['uni', ''],
         ], true);
-        $cateId = $this->services->againOrder($services, $uni, (int)$request->uid());
-        return app('json')->success(['cateId' => implode(',', $cateId)]);
+        $uid = (int)$request->uid();
+        $cateId = $this->services->againOrder($services, $uni, $uid);
+        $result = ['cateId' => implode(',', $cateId)];
+        if (MarketplaceTradePolicy::active()) {
+            $result['marketplace_again_version'] = 1;
+            $result['source_kind'] = 'temporary';
+            $result['groups'] = $services->getTemporaryCartGroups($uid, $cateId);
+        }
+        return app('json')->success($result);
     }
 
     /**
@@ -253,11 +326,13 @@ class StoreOrderController
             ['quitUrl', ''],
             ['type', 0]
         ], true);
+        if (!$uni) return app('json')->fail('参数错误');
+        $orderInfo = $this->services->get(['order_id' => $uni]);
+        if (!$orderInfo) return app('json')->fail('订单不存在');
+        MarketplaceTradePolicy::assertLegacyOrder($orderInfo->toArray());
         $payLock = CacheService::get('PAY_LOCK_' . $uni);
         if ($payLock) return app('json')->fail('订单支付中，请勿重复支付');
         CacheService::set('PAY_LOCK_' . $uni, 'PAY_LOCK', 2);
-        if (!$uni) return app('json')->fail('参数错误');
-        $orderInfo = $this->services->get(['order_id' => $uni]);
         if ($orderInfo->is_cancel == 1 || $orderInfo->is_del == 1 || $orderInfo->is_system_del == 1) return app('json')->fail('订单已经超过系统支付时间，无法支付，请重新下单');
         $uid = $type == 1 ? (int)$request->uid() : $orderInfo->uid;
         $orderInfo->is_channel = $this->getChennel[$request->getFromType()] ?? ($request->isApp() ? 0 : 1);
@@ -325,15 +400,7 @@ class StoreOrderController
             ['search', '', '', 'real_name'],
             ['refund_type', '', '', 'refundTypes']
         ]);
-        $where['uid'] = $request->uid();
-        $where['is_del'] = 0;
-        $where['is_system_del'] = 0;
-        if (in_array($where['status'], [-1, -2, -3])) {
-            $where['not_pid'] = 1;
-        } elseif (in_array($where['status'], [0, 1, 2, 3, 4, 9])) {
-            $where['pid'] = 0;
-        }
-        $list = $this->services->getOrderApiList($where);
+        $list=$this->services->readCustomerOrderPage((int)$request->uid(),$where);
         return app('json')->success($list);
     }
 
@@ -350,7 +417,8 @@ class StoreOrderController
     public function detail(Request $request, StoreOrderEconomizeServices $services, $uni)
     {
         if (!strlen(trim($uni))) return app('json')->fail('参数错误');
-        $orderData = $this->services->getUserOrderByKey($services, $uni, (int)$request->uid());
+        $orderData=$this->services->readCustomerOrderDetail($services,$uni,(int)$request->uid(),
+            $request->get('fulfillment_page',1,''),$request->get('fulfillment_limit',20,''));
         return app('json')->success($orderData);
     }
 
@@ -477,7 +545,7 @@ class StoreOrderController
         if ($type == 'refund') {
             /** @var StoreOrderRefundServices $refundService */
             $refundService = app()->make(StoreOrderRefundServices::class);
-            $order = $refundService->refundDetail($uni);
+            $order = $refundService->getUserRefundDetail((string)$uni,(int)$request->uid());
             $express = $order['refund_express'];
             $cacheName = $uni . $express;
             $orderInfo = [];
@@ -553,6 +621,19 @@ class StoreOrderController
     }
 
     /**
+     * 旧订单评价图片具名上传。
+     */
+    public function uploadLegacyReview(Request $request, \app\services\marketplace\assets\CustomerLegacyReviewAssetServices $assets)
+    {
+        try {
+            $data = $assets->upload($request, (int)$request->uid(), (string)$request->route('unique', '', null));
+            return app('json')->success('图片上传成功', $data);
+        } catch (\app\services\marketplace\attachment\MerchantAttachmentOperationException $error) {
+            return \think\Response::create(['status'=>503,'msg'=>'图片操作未完成，请保留本次结果','data'=>$error->receipt], 'json', 503);
+        }
+    }
+
+    /**
      * 订单评价
      * @param Request $request
      * @param StoreOrderCartInfoServices $cartInfoServices
@@ -578,6 +659,12 @@ class StoreOrderController
         $orderInfo = $this->services->get($cartInfo['oid']);
         if (!$orderInfo) return app('json')->fail('订单不存在');
         if ($uid != $orderInfo['uid'] && $uid != $orderInfo['gift_uid']) return app('json')->fail('不是您自己的订单，无法评价');
+        MarketplaceTradePolicy::assertLegacyOrder($orderInfo->getData());
+        if ($orderInfo['pid'] > 0) {
+            $parentOrder = $this->services->get((int)$orderInfo['pid'], ['id', 'marketplace_trade_version']);
+            if (!$parentOrder) return app('json')->fail('订单不存在');
+            MarketplaceTradePolicy::assertLegacyOrder($parentOrder->getData());
+        }
         if ($replyServices->be(['oid' => $cartInfo['oid'], 'unique' => $unique]))
             return app('json')->fail('订单商品已评价');
         $group['comment'] = htmlspecialchars(trim($group['comment']));
@@ -600,7 +687,24 @@ class StoreOrderController
         //评价是否需要审核
         $group['status'] = sys_config('product_reply_examine') == 1 ? 0 : 1;
 
-        $res = $replyServices->save($group);
+        $body = $request->post(false);
+        if (is_array($body) && array_key_exists('review_asset_ids', $body)) {
+            if (!is_array($body['review_asset_ids'])) return app('json')->fail('评价图片格式错误');
+        }
+        $assetIds = is_array($body) ? ($body['review_asset_ids'] ?? []) : [];
+        if ($assetIds !== []) {
+            try {
+                $assets = app()->make(\app\services\marketplace\assets\CustomerLegacyReviewAssetServices::class);
+                $res = $assets->save($request, (int)$uid, (string)$unique, $group, $assetIds,
+                    static function ($connection, $pdo, array $actualGroup) use ($replyServices) {
+                        return $replyServices->save($actualGroup);
+                    });
+            } catch (\app\services\marketplace\attachment\MerchantAttachmentOperationException $error) {
+                return \think\Response::create(['status'=>503,'msg'=>'评价图片操作未完成，请保留本次结果','data'=>$error->receipt], 'json', 503);
+            }
+        } else {
+            $res = $replyServices->save($group);
+        }
         if (!$res) {
             return app('json')->fail('评价失败');
         }
@@ -675,12 +779,23 @@ class StoreOrderController
      */
     public function refundCartInfo(Request $request, StoreOrderCartInfoServices $services, $id)
     {
+        $query=$request->get(false);
+        if(is_array($query)&&array_key_exists('contract',$query)) {
+            $owned=$this->services->get(['id'=>$id,'uid'=>$request->uid()],['*']);
+            if(!$owned||MarketplaceTradePolicy::savedOrderIsLegacy($owned->getData()))throw new ApiException('订单不存在');
+            return app('json')->success(app()->make(\app\services\marketplace\order\MarketplaceOrderRefundReadServices::class)
+                ->quoteForCustomer($request,(int)$request->uid(),$id,$query));
+        }
         if (!$id) {
             return app('json')->fail('参数错误');
         }
         [$cart_ids] = $request->postMore([
             ['cart_ids', []]
         ], true);
+        $uid = (int)$request->uid();
+        if ($uid < 1 || !$this->services->get(['id' => (int)$id, 'uid' => $uid], ['id'])) {
+            return app('json')->fail('订单不存在');
+        }
         $list = $services->getRefundCartList((int)$id);
         if ($cart_ids) {
             foreach ($cart_ids as $cart) {
@@ -713,7 +828,7 @@ class StoreOrderController
         if (!$id) {
             return app('json')->fail('参数错误');
         }
-        return app('json')->success($this->services->refundCartInfoList((array)$cart_ids, (int)$id));
+        return app('json')->success($this->services->refundCartInfoList((array)$cart_ids, (int)$id, (int)$request->uid()));
     }
 
     /**
@@ -730,6 +845,12 @@ class StoreOrderController
      */
     public function applyRefund(Request $request, StoreOrderRefundServices $services, StoreOrderServices $storeOrderServices, $id)
     {
+        $owned=$storeOrderServices->get(['id'=>$id,'uid'=>$request->uid()],['*']);
+        if($owned&&!MarketplaceTradePolicy::savedOrderIsLegacy($owned->getData())) {
+            $raw=\app\services\marketplace\order\MarketplaceOrderRefundInput::decode($request->getContent());
+            return app('json')->success(app()->make(\app\services\marketplace\order\MarketplaceOrderRefundWriter::class)
+                ->forCustomer($request,(int)$request->uid(),'apply',$id,$raw));
+        }
         if (!$id) {
             return app('json')->fail('参数错误');
         }
@@ -761,7 +882,12 @@ class StoreOrderController
             'refund_explain' => $data['refund_reason_wap_explain'],
             'refund_img' => json_encode($data['refund_reason_wap_img'] != '' ? explode(',', $data['refund_reason_wap_img']) : []),
         ];
-        $res = $services->applyRefund((int)$id, $uid, $order, $data['cart_ids'], (int)$data['refund_type'], (float)$data['refund_price'], $refundData);
+        try {
+            $res = $services->applyRefund((int)$id, $uid, $order, $data['cart_ids'], (int)$data['refund_type'], (float)$data['refund_price'], $refundData);
+        } catch (\app\services\marketplace\attachment\MerchantAttachmentOperationException $error) {
+            return \think\Response::create(['status'=>503,'msg'=>'退款申请结果未确认，请保留草稿并先读取已保存退款','data'=>$error->receipt],'json',503)
+                ->allowCache(false)->header(['Cache-Control'=>'private, no-store, max-age=0','Pragma'=>'no-cache','Expires'=>'0']);
+        }
         if ($res)
             return app('json')->success('申请成功');
         else
@@ -815,6 +941,17 @@ class StoreOrderController
     {
         list($unique) = $request->postMore([['unique', '']], true);
         if (!$unique || !($cartInfo = $services->getOne(['unique' => $unique]))) return app('json')->fail('商品不存在');
+        $savedOrder = $this->services->get((int)$cartInfo['oid']);
+        if (!$savedOrder) return app('json')->fail('订单不存在');
+        $actualUid = (int)$request->uid();
+        if ($actualUid !== (int)$savedOrder['uid'] && $actualUid !== (int)$savedOrder['gift_uid'])
+            return app('json')->fail('不是您自己的订单，无法评价');
+        MarketplaceTradePolicy::assertLegacyOrder($savedOrder->getData());
+        if ((int)$savedOrder['pid'] > 0) {
+            $savedParent = $this->services->get((int)$savedOrder['pid'], ['id','marketplace_trade_version']);
+            if (!$savedParent) return app('json')->fail('订单不存在');
+            MarketplaceTradePolicy::assertLegacyOrder($savedParent->getData());
+        }
         $cartInfo = $cartInfo->toArray();
         $cartProduct = [];
         $cartProduct['cart_num'] = $cartInfo['cart_info']['cart_num'];
@@ -863,6 +1000,10 @@ class StoreOrderController
                     $update['delivery_id'] = $data['kuaidinum'];
                 }
                 if (isset($data['task_id'])) {
+                    $matchedOrders = $this->services->selectList(['kuaidi_task_id' => $data['task_id']], 'id,marketplace_trade_version');
+                    foreach ($matchedOrders as $matchedOrder) {
+                        MarketplaceTradePolicy::assertLegacyOrder($matchedOrder->getData());
+                    }
                     $this->services->update(['kuaidi_task_id' => $data['task_id']], $update);
                 }
                 break;
@@ -873,6 +1014,10 @@ class StoreOrderController
                         return app('json')->fail('订单不存在');
                     }
                     $this->services->transaction(function () use ($data, $orderInfo) {
+                        $matchedOrders = $this->services->selectList(['kuaidi_task_id' => $data['data']['task_id']], 'id,marketplace_trade_version');
+                        foreach ($matchedOrders as $matchedOrder) {
+                            MarketplaceTradePolicy::assertLegacyOrder($matchedOrder->getData());
+                        }
                         $this->services->update(['kuaidi_task_id' => $data['data']['task_id']], [
                             'status' => 1,
                             'is_stock_up' => 0
@@ -893,6 +1038,10 @@ class StoreOrderController
                     $orderInfo = $this->services->get(['kuaidi_task_id' => $data['data']['task_id']]);
                     if (!$orderInfo) {
                         return app('json')->fail('订单不存在');
+                    }
+                    $matchedOrders = $this->services->selectList(['kuaidi_task_id' => $data['data']['task_id']], 'id,marketplace_trade_version');
+                    foreach ($matchedOrders as $matchedOrder) {
+                        MarketplaceTradePolicy::assertLegacyOrder($matchedOrder->getData());
                     }
                     if ($orderInfo->is_stock_up && $orderInfo->status == 0) {
                         app()->make(StoreOrderStatusServices::class)->save([

@@ -13,7 +13,7 @@
       <!-- 商品信息 -->
       <view class="broadcast-details_box" v-if="productId && productInfo.id">
         <view class="broadcast_details_img">
-          <image class="goods-img" :src="productInfo.image" />
+          <image class="goods-img" :src="publicImage(productInfo.image)" />
         </view>
         <view class="broadcast_details_picBox">
           <view
@@ -45,7 +45,7 @@
           <view class="broadcast_details_img">
             <image
               class="goods-img"
-              :src="orderInfo.cartInfo[0].productInfo.image"
+              :src="publicImage(orderInfo.cartInfo[0].productInfo.image)"
             />
             <view class="broadcast_details_model">
               {{ orderInfo.cartInfo ? orderInfo.cartInfo.length : 0
@@ -60,6 +60,7 @@
               <view class="broadcast_details_pic">
                 {{ $t(`￥`) }}{{ orderInfo.cartInfo[0].productInfo.price }}
                 <text class="broadcast_details_pic_num"
+                  v-if="orderInfo.cartInfo[0].costPrice !== undefined && orderInfo.cartInfo[0].costPrice !== null && orderInfo.cartInfo[0].costPrice !== ''"
                   >{{ $t(`￥`) }}{{ orderInfo.cartInfo[0].costPrice }}</text
                 >
               </view>
@@ -80,6 +81,7 @@
       >
         <Loading :loaded="status" :loading="loading"></Loading>
         <view id="box" class="chat" ref="chat">
+          <view v-if="chatMaterialNotice" role="status">{{ chatMaterialNotice }}</view>
           <view
             v-for="(item, index) in records"
             :key="index"
@@ -87,7 +89,7 @@
           >
             <view class="day-box" v-if="item.show">{{ item._add_time }}</view>
             <view class="chat-item" :class="{ 'right-box': item.uid == myUid }">
-              <image class="avatar" :src="item.avatar" mode=""></image>
+              <image class="avatar" :src="publicImage(item.avatar)" mode=""></image>
               <!-- 消息 -->
               <view
                 class="msg-box"
@@ -97,10 +99,12 @@
               <!-- 图片 -->
               <view class="img-box" v-if="item.msn_type == 3">
                 <image
-                  :src="item.msn"
+                  v-if="chatMaterialImage(item)"
+                  :src="chatMaterialImage(item)"
                   mode="widthFix"
-                  @tap="previewImage(item.msn)"
+                  @tap="previewImage(item)"
                 ></image>
+                <text v-else role="status">原图尚未读取</text>
               </view>
               <!-- 商品 -->
               <view
@@ -108,7 +112,7 @@
                 v-if="item.msn_type == 5"
                 @click="goProduct(item)"
               >
-                <image :src="item.productInfo.image" mode="widthFix"></image>
+                <image :src="publicImage(item.productInfo.image)" mode="widthFix"></image>
                 <view class="info">
                   <view class="price">
                     <text>{{ $t(`￥`) }}</text>
@@ -121,8 +125,31 @@
               </view>
               <!-- 订单 -->
               <view
+                class="platform-order-summary"
+                v-if="item.msn_type == 6 && userType && item.orderInfo && item.orderInfo.scope === 'platform_chat_order_card_v1' && item.orderInfo.marketplace_trade_version === 1"
+              >
+                <view class="summary-heading">{{ $t('咨询订单摘要') }}</view>
+                <view>{{ $t('订单号') }}：{{ item.orderInfo.order_id }}</view>
+                <view>{{ $t('商家') }}：{{ item.orderInfo.merchant_name_snapshot }}</view>
+                <view>{{ $t('下单时间') }}：{{ item.orderInfo.add_time_y }} {{ item.orderInfo.add_time_h }}</view>
+                <view v-for="product in item.orderInfo.cartInfo" :key="product.id" class="summary-product">
+                  <image :src="publicImage(product.productInfo.image)" mode="aspectFill" class="summary-image" />
+                  <view class="summary-product-info">
+                    <view>{{ product.productInfo.store_name }}</view>
+                    <view>{{ $t('规格') }}：{{ product.sku_name }}</view>
+                    <view>{{ $t('数量') }}：{{ product.cart_num }}</view>
+                    <view>{{ $t('下单单价') }}：{{ $t('￥') }}{{ product.productInfo.price }}</view>
+                  </view>
+                </view>
+                <view class="summary-total">
+                  <view>{{ $t('商品总数量') }}：{{ item.orderInfo.total_num }}</view>
+                  <view>{{ $t(item.orderInfo.paid === 1 ? '实付金额' : '订单金额') }}：{{ $t('￥') }}{{ item.orderInfo.pay_price }}</view>
+                </view>
+                <view class="summary-note">{{ $t('仅供咨询查看') }}</view>
+              </view>
+              <view
                 class="order-box"
-                v-if="item.msn_type == 6 && item.orderInfo"
+                v-else-if="item.msn_type == 6 && item.orderInfo"
                 @click="goOrder(item)"
               >
                 <view class="title"
@@ -130,7 +157,7 @@
                 >
                 <view class="info">
                   <image
-                    :src="item.orderInfo.cartInfo[0].productInfo.image"
+                    :src="publicImage(item.orderInfo.cartInfo[0].productInfo.image)"
                   ></image>
                   <view class="product-info">
                     <view class="name line2"
@@ -149,7 +176,8 @@
       </scroll-view>
     </view>
     <view class="footer-box">
-      <view class="words" @click="uploadImg"
+      <view class="words" role="button" tabindex="0" :aria-disabled="chatMaterialSelecting || chatMaterialBusy || chatMaterialBlocked"
+        @click="uploadImg" @keydown.enter.prevent="uploadImg" @keydown.space.prevent="uploadImg"
         ><text class="iconfont icon-tupian"></text
       ></view>
       <view class="input-box">
@@ -160,11 +188,16 @@
           confirm-type="send"
           @confirm="sendText"
         />
-        <text
-          class="iconfont icon-fasong"
+        <button
+          class="chat-send-button"
+          role="button"
+          aria-label="发送"
+          tabindex="0"
           @click="sendText"
+          @keydown.enter.prevent="sendText"
+          @keydown.space.prevent="sendText"
           :class="{ isSend: isSend }"
-        ></text>
+        ><text>{{ $t('发送') }}</text></button>
       </view>
       <view class="emoji" @click="isSwiper = !isSwiper"
         ><span class="iconfont icon-biaoqing"></span
@@ -194,6 +227,19 @@
         </block>
       </swiper>
     </view>
+    <!-- #ifdef MP -->
+    <view
+      v-if="chatPrivatePreview"
+      class="chat-private-preview"
+      @tap="closeChatMaterialPreview"
+      @touchmove.stop.prevent
+    >
+      <view class="chat-private-preview-image">
+        <image :src="chatPrivatePreview" mode="aspectFit" @tap.stop />
+      </view>
+      <button class="chat-private-preview-close" @tap.stop="closeChatMaterialPreview">{{ $t('关闭') }}</button>
+    </view>
+    <!-- #endif -->
     <canvas
       canvas-id="canvas"
       v-if="canvasStatus"
@@ -230,11 +276,19 @@ import emojiList from "@/utils/emoji";
 import Loading from "@/components/Loading";
 import colors from "@/mixins/color";
 import { HTTP_REQUEST_URL } from "@/config/app.js";
+import { publicMediaUrl } from "@/utils/public-media.js";
+import { createPlatformChatScope, isPlatformChatRef } from '@/api/platform-chat-materials';
 export default {
   name: "adminChat_index",
   data() {
     return {
       status: false,
+      chatMaterialNotice: '',
+      chatMaterialBusy: false,
+      chatMaterialBlocked: false,
+      chatMaterialSelecting: false,
+      chatMaterialVisible: true,
+      chatPrivatePreview: '',
       loading: false,
       sysHead: statusBarHeight,
       isTool: false,
@@ -299,7 +353,17 @@ export default {
       });
     },
   },
+  watch: {
+    chatList() { this.chatMaterialRefresh(); },
+    toUid() { this.releaseChatMaterialViews(); this.chatMaterialRefresh(); },
+    '$store.state.app.token'() { this.releaseChatMaterialViews(); },
+    '$store.state.app.authRevision'() { this.releaseChatMaterialViews(); },
+  },
   onLoad(options) {
+    this._chatMaterials = createPlatformChatScope(() => this.platformChatContext(), value => {
+      this.chatMaterialNotice = value.notice; this.chatMaterialBusy = value.busy; this.chatMaterialBlocked = value.blocked;
+      if (value.invalidated) { this.closeChatMaterialPreview(); this.chatList.forEach(row => this.$set(row, '_platformChatURL', '')); }
+    });
     uni.showLoading({
       title: this.$t(`客服连接中`),
     });
@@ -312,66 +376,47 @@ export default {
     this.getOrderInfo();
   },
   onUnload() {
+    this.closeChatMaterialPreview();
+    if (this._chatMaterials) this._chatMaterials.dispose();
     this.$socket.onClose();
     uni.$off();
   },
+  onShow() { this.chatMaterialVisible = true; this.chatMaterialRefresh(); },
+  onHide() { this.chatMaterialVisible = false; this.releaseChatMaterialViews(); },
   onReady() {
     this.httpUrl = `${HTTP_REQUEST_URL}/statics/images/look.png`;
     // #ifdef H5
     let dom = document.querySelector(".chat-box");
     dom.style.height = window.innerHeight + "px";
     // #endif
-    let initSocket = () => {
-      if (app.globalData.isWsOpen) {
-        this.$socket.send({
-          data: {
-            token: this.$store.state.app.token,
-            //#ifdef MP || APP-PLUS
-            form_type: 2,
-            //#endif
-            //#ifdef H5
-            form_type: this.$wechat.isWeixin() ? 1 : 3,
-            //#endif
-          },
-          type: "login",
-        });
-        this.getChatList();
-      } else {
-        let form_type;
-        //#ifdef MP || APP-PLUS
-        form_type = 2;
-        //#endif
-        //#ifdef H5
-        form_type = this.$wechat.isWeixin() ? 1 : 3;
-        //#endif
-        this.$socket.onStart(this.$store.state.app.token, form_type);
-      }
-      uni.$once("socketOpen", () => {
-        // 登录
-        this.$socket.send({
-          data: this.$store.state.app.token,
-          //#ifdef MP || APP-PLUS
-          form_type: 2,
-          //#endif
-          //#ifdef H5
-          form_type: this.$wechat.isWeixin() ? 1 : 3,
-          //#endif
-          type: "login",
-        });
-        this.$nextTick((e) => {
-          this.getChatList();
-        });
-      });
+    let initSocket = async () => {
+      let form_type;
+      //#ifdef MP || APP-PLUS
+      form_type = 2;
+      //#endif
+      //#ifdef H5
+      form_type = this.$wechat.isWeixin() ? 1 : 3;
+      //#endif
+      await this.$socket.onStart();
+      const identity = await this.$socket.authenticate('login', this.$store.state.app.token, form_type);
+      this.myUid = identity.uid;
+      app.globalData.isWsOpen = true;
+      this.$socket.init();
+      this.getChatList();
     };
-    initSocket();
+    initSocket().catch(() => {
+      uni.hideLoading();
+      this.$util.Tips({ title: this.$t('客服连接未完成') });
+    });
     // 初始化
 
     // 监听客服转接
     uni.$on("to_transfer", (data) => {
       this.toUid = data.toUid;
+      if (!this.$socket.isAuthenticated('api')) return;
       this.$socket.send({
         data: {
-          id: this.toUid,
+          id: Number(this.toUid),
         },
         type: "to_chat",
       });
@@ -388,12 +433,14 @@ export default {
         mask: true,
       });
       this.chatList = [];
-      initSocket();
+      this.$socket.onClose();
+      app.globalData.isWsOpen = false;
+      initSocket().catch(() => {
+        uni.hideLoading();
+        this.$util.Tips({ title: this.$t('客服连接未完成') });
+      });
     });
-    // 链接成功
-    uni.$once("success", () => {
-      this.$socket.init();
-    });
+    uni.$on('socket_close', () => { app.globalData.isWsOpen = false; if (this._chatMaterials) this._chatMaterials.uncertain(); });
     // 消息接收
     uni.$on(["reply", "chat"], (data) => {
       if (data.msn_type == 1) {
@@ -406,11 +453,13 @@ export default {
       });
     });
     uni.$on("socket_error", () => {
+      if (this._chatMaterials) this._chatMaterials.uncertain();
       this.$util.Tips({
         title: this.$t(`连接失败`),
       });
     });
     uni.$on("err_tip", (e) => {
+      if (this._chatMaterials) this._chatMaterials.uncertain(e);
       this.$util.Tips({
         title: e.msg,
       });
@@ -436,9 +485,56 @@ export default {
     });
   },
   methods: {
-    previewImage(n) {
+    publicImage(value) {
+      // #ifdef MP
+      return publicMediaUrl(value, HTTP_REQUEST_URL);
+      // #endif
+      // #ifndef MP
+      return value;
+      // #endif
+    },
+    platformChatContext() {
+      const socket = this.$socket, identity = socket && socket.identity || {}, state = this.$store.state.app;
+      return { kind: 'api', uid: Number(identity.uid), peer: Number(this.toUid), token: state.token, revision: state.authRevision,
+        route: String(this.$page && this.$page.fullPath || '/pages/extension/customer_list/chat'),
+        ready: this.chatMaterialVisible && !!socket && socket.isAuthenticated('api') && socket.authenticatedCredential === state.token };
+    },
+    chatMaterialImage(row) { return isPlatformChatRef(row.msn) ? row._platformChatURL || '' : this.publicImage(row.msn); },
+    releaseChatMaterialViews() {
+      this.closeChatMaterialPreview();
+      if (this._chatMaterials) this._chatMaterials.releaseViews();
+      this.chatList.forEach(row => this.$set(row, '_platformChatURL', ''));
+    },
+    chatMaterialRefresh() {
+      if (!this._chatMaterials || !this.chatMaterialVisible) return;
+      this._chatMaterials.hydrate(this.chatList, (row, path) => this.$set(row, '_platformChatURL', path))
+        .catch(() => { if (this.chatMaterialVisible) this.chatMaterialNotice = '部分私有原图尚未读取，请重新查看当前聊天'; });
+    },
+    closeChatMaterialPreview() {
+      this.chatPrivatePreview = '';
+      if (this._chatPrivatePreviewOpen && typeof uni.closePreviewImage === 'function') uni.closePreviewImage({ fail: () => { this.chatMaterialNotice = '原图预览关闭尚未确认'; } });
+      this._chatPrivatePreviewOpen = false;
+    },
+    previewImage(row) {
+      const n = this.chatMaterialImage(row);
+      if (isPlatformChatRef(row.msn)) {
+        if (!this._chatMaterials || !this._chatMaterials.owns(n)) {
+          this.chatMaterialNotice = '当前身份或原图预览权限尚未确认'; return;
+        }
+        // #ifdef MP
+        this.chatPrivatePreview = n;
+        return;
+        // #endif
+        // #ifndef MP
+        if (typeof uni.closePreviewImage !== 'function') {
+          this.chatMaterialNotice = '当前身份或原图预览关闭能力尚未确认'; return;
+        }
+        this._chatPrivatePreviewOpen = true;
+        // #endif
+      }
       uni.previewImage({
         urls: [n],
+        success: () => { if (isPlatformChatRef(row.msn) && (!this._chatMaterials || !this._chatMaterials.owns(n))) { this._chatPrivatePreviewOpen = true; this.closeChatMaterialPreview(); } },
       });
     },
     // 返回
@@ -461,6 +557,7 @@ export default {
     },
     // 订单详情
     goOrder(item) {
+      if (this.userType && item.orderInfo && item.orderInfo.scope === 'platform_chat_order_card_v1' && item.orderInfo.marketplace_trade_version === 1) return;
       if (this.userType) {
         uni.navigateTo({
           url: `/pages/admin/orderDetail/index?id=${item.msn}`,
@@ -508,7 +605,7 @@ export default {
       getChatRecord({
         limit: this.limit,
         uidTo: this.uidTo,
-        toUid: this.toUid,
+        toUid: Number(this.toUid),
       })
         .then((res) => {
           let selector = "";
@@ -546,9 +643,10 @@ export default {
               this.isScroll = res.data.serviceList.length >= this.limit;
             }
           });
+          if (!this.$socket.isAuthenticated('api')) return;
           this.$socket.send({
             data: {
-              id: this.toUid,
+              id: Number(this.toUid),
             },
             type: "to_chat",
           });
@@ -588,11 +686,12 @@ export default {
     },
     // ws发送
     sendMsg(msn, type) {
-      this.$socket.send({
+      if (!this.$socket.isAuthenticated('api')) return this.$util.Tips({ title: this.$t('聊天室身份尚未确认') });
+      return this.$socket.send({
         data: {
           msn,
           type,
-          to_uid: this.toUid,
+          to_uid: Number(this.toUid),
         },
         //#ifdef MP || APP-PLUS
         form_type: 2,
@@ -603,12 +702,29 @@ export default {
         type: "chat",
       });
     },
-    uploadImg() {
+    async uploadImg() {
+      if (this.chatMaterialSelecting || this.chatMaterialBusy || this.chatMaterialBlocked || !this._chatMaterials) return;
+      this.chatMaterialSelecting = true;
+      try {
+        const mode = await this._chatMaterials.selectionMode();
+        if (!mode.current()) return;
+        if (mode.private) {
+          const filePath = await new Promise((resolve, reject) => uni.chooseImage({ count: 1, sizeType: ['compressed'], sourceType: ['album', 'camera'],
+            success(result) { if (result.tempFilePaths && result.tempFilePaths[0]) resolve(result.tempFilePaths[0]); else reject(new Error('尚未选择图片')); },
+            fail() { reject(new Error('尚未选择图片')); } }));
+          if (!mode.current()) return;
+          await this._chatMaterials.uploadAndSend(filePath, (ref, type) => this.sendMsg(ref, type));
+          return;
+        }
+        // The explicitly advertised legacy mode keeps the original canvas/chooser/upload path.
+        await this.$store.dispatch('USERINFO', true);
+        if (!mode.current()) return;
       let self = this;
       self.canvasStatus = true;
       self.$util.uploadImageChange(
         "upload/image",
         function (res) {
+          if (!mode.current()) return;
           if (res.status == 200) {
             self.sendMsg(res.data.url, 3);
           }
@@ -619,8 +735,12 @@ export default {
         (res) => {
           this.canvasWidth = res.w;
           this.canvasHeight = res.h;
-        }
+        },
+        () => { this.canvasStatus = false; },
+        mode.current
       );
+      } catch (error) { this.chatMaterialNotice = error.message || '图片操作尚未完成，请保留草稿'; }
+      finally { this.chatMaterialSelecting = false; }
     },
     // 发送商品
     sendProduct() {
@@ -680,6 +800,62 @@ body {
 /* #endif */
 </style>
 <style lang="scss">
+/* #ifdef MP */
+.chat-private-preview {
+  position: fixed;
+  z-index: 1000;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  padding-top: calc(16px + env(safe-area-inset-top));
+  padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  background: rgba(0, 0, 0, 0.92);
+}
+
+.chat-private-preview-image {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chat-private-preview-image image {
+  width: 100%;
+  height: 100%;
+}
+
+.chat-private-preview-close {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 96px;
+  min-height: 44px;
+  height: 44px;
+  margin: 16px 0 0;
+  padding: 0 16px;
+  border-radius: 22px;
+  background: #fff;
+  color: #333;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.chat-private-preview-close::after {
+  border: 0;
+}
+/* #endif */
 .chat-box {
   display: flex;
   flex-direction: column;
@@ -729,18 +905,23 @@ body {
   .footer-box {
     display: flex;
     align-items: center;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    height: auto;
     color: rgba(0, 0, 0, 0.8);
     background: #f7f7f7;
     /* #ifdef APP-PLUS */
     padding: 0 30rpx;
-    height: 70rpx;
-    height: (70rpx + constant(safe-area-inset-bottom)); ///兼容 IOS<11.2/
-    height: calc(70rpx + env(safe-area-inset-bottom)); ///兼容 IOS>11.2/
+    padding-bottom: constant(safe-area-inset-bottom); ///兼容 IOS<11.2/
+    padding-bottom: env(safe-area-inset-bottom); ///兼容 IOS>11.2/
+    min-height: 70rpx;
+    min-height: calc(70rpx + constant(safe-area-inset-bottom));
+    min-height: calc(70rpx + env(safe-area-inset-bottom));
     /* #endif */
 
     /* #ifndef APP-PLUS */
     padding: 0 30rpx 15rpx 30rpx;
-    height: 115rpx;
+    min-height: 115rpx;
 
     /* #endif */
     .words .icon-tupian {
@@ -751,28 +932,54 @@ body {
       display: flex;
       align-items: center;
       flex: 1;
-      height: 64rpx;
-      padding-right: 5rpx;
+      min-width: 0;
+      min-height: 48px;
+      height: auto;
+      padding-right: 4px;
       margin-left: 18rpx;
       background-color: #fff;
       border-radius: 32rpx;
 
       input {
         flex: 1;
+        min-width: 0;
         padding-left: 20rpx;
         height: 100%;
         font-size: 28rpx;
         font-weight: normal;
       }
 
-      .icon-fasong {
-        font-size: 50rpx;
-        color: #ccc;
+      .chat-send-button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        flex: 0 0 64px;
+        width: 64px;
+        height: 44px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 22px;
+        background: transparent;
+        color: #666;
+        font-size: 14px;
         font-weight: normal;
+        line-height: 1;
+        text-align: center;
       }
 
-      .isSend {
-        color: $kf-theme;
+      .chat-send-button::after {
+        border: 0;
+      }
+
+      .chat-send-button:focus-visible {
+        outline: 2px solid $kf-theme;
+      }
+
+      .chat-send-button.isSend {
+        background: $kf-theme;
+        color: #fff;
       }
     }
 
@@ -862,6 +1069,7 @@ body {
 
 .chat-scroll-box {
   flex: 1;
+  min-height: 0;
   padding: 30rpx 30rpx 0;
   overflow: hidden;
 
@@ -869,6 +1077,28 @@ body {
     display: flex;
     margin-bottom: 36rpx;
     -webkit-user-select: auto;
+
+    .platform-order-summary {
+      flex: 0 1 452rpx;
+      width: 452rpx;
+      max-width: calc(100% - 102rpx);
+      box-sizing: border-box;
+      margin-left: 22rpx;
+      padding: 20rpx;
+      border: 1rpx solid #e7e9ed;
+      border-radius: 14rpx;
+      background: #fff;
+      color: #333;
+      font-size: 24rpx;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+      .summary-heading { margin-bottom: 12rpx; font-size: 26rpx; font-weight: 600; }
+      .summary-product { display: flex; align-items: flex-start; margin-top: 20rpx; }
+      .summary-image { flex: 0 0 80rpx; width: 80rpx; height: 80rpx; margin-right: 16rpx; border-radius: 8rpx; }
+      .summary-product-info { flex: 1; min-width: 0; }
+      .summary-total { margin-top: 20rpx; padding-top: 16rpx; border-top: 1rpx solid #eceff3; }
+      .summary-note { margin-top: 12rpx; color: #606266; }
+    }
 
     .avatar {
       width: 80rpx;
@@ -966,6 +1196,11 @@ body {
 
     &.right-box {
       flex-direction: row-reverse;
+
+      .platform-order-summary {
+        margin-left: 0;
+        margin-right: 22rpx;
+      }
 
       .msg-box {
         margin-left: 0;

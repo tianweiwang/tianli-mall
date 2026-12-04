@@ -84,6 +84,7 @@
 
         <!-- 商品详情-->
         <product-detail
+          :productId="productMediaId"
           v-show="currentTab === '3'"
           :contents="contents"
           :content="content"
@@ -181,6 +182,7 @@
       </el-form>
       <el-dialog :visible.sync="modalPic" width="950px" scrollable title="上传商品图" :close-on-click-modal="false">
         <uploadPictures
+          :productId="productMediaId"
           :isChoice="isChoice"
           @getPic="getPic"
           @getPicD="getPicD"
@@ -427,6 +429,7 @@ export default {
       modals: false,
       goods_modals: false,
       spinShow: false,
+      productVideoClose: null,
       openSubimit: false,
       virtualList: [
         {
@@ -654,6 +657,9 @@ export default {
     };
   },
   computed: {
+    productMediaId() {
+      return this.$route.params.id === undefined ? 0 : this.$route.params.id;
+    },
     ...mapState('media', ['isMobile']),
     labelWidth() {
       return this.isMobile ? undefined : '120px';
@@ -666,6 +672,7 @@ export default {
     },
   },
   watch: {
+    productMediaId() { if (this.productVideoClose) this.productVideoClose(); this.productVideoClose = null; },
     typeConfig(val) {
       if (val.length) {
         // 对virtual中的id等于val中的id的
@@ -677,6 +684,7 @@ export default {
       }
     },
   },
+  beforeDestroy() { if (this.productVideoClose) this.productVideoClose(); },
   beforeRouteUpdate(to, from, next) {
     this.bus.$emit('onTagsViewRefreshRouterView', this.$route.path);
     next();
@@ -1222,9 +1230,12 @@ export default {
       this.$refs.templates.isTemplate = true;
     },
     addVideo() {
-      this.$videoModal((e) => {
-        this.formValidate.video_link = e;
-      });
+      const scope = this.productMediaId;
+      if (this.productVideoClose) this.productVideoClose();
+      this.productVideoClose = this.$videoModal((value) => {
+        if (this.productMediaId !== scope || typeof value !== 'string' || !value) return;
+        this.formValidate.video_link = value;
+      }, false, undefined, undefined, scope);
     },
     // 删除视频；
     delVideo() {
@@ -1594,10 +1605,12 @@ export default {
       this.changeAttrValue = '';
     },
     handleSelImg(item) {
+      const scope = this.productMediaId;
       this.$imgModal((e) => {
+        if (this.productMediaId !== scope || !e) return;
         item.pic = e.att_dir;
         this.changeSpecImg([item.value], e.att_dir);
-      });
+      }, false, undefined, undefined, scope);
     },
     handleRemoveImg(item) {
       item.pic = '';
@@ -1729,6 +1742,8 @@ export default {
           is_show: 1,
           is_default_select: 0,
           unique: '',
+          bar_code: '',
+          bar_code_number: '',
           weight: '',
           volume: '',
           brokerage: 0,
@@ -1770,7 +1785,8 @@ export default {
               is_show: matchedItem.is_show || 1,
               is_default_select: matchedItem.is_default_select || 0,
               volume: matchedItem.volume || 0,
-              bar_code_number: matchedItem.bar_code_number || 0,
+              bar_code: matchedItem.bar_code ?? '',
+              bar_code_number: matchedItem.bar_code_number ?? '',
               is_virtual: matchedItem.is_virtual,
               brokerage: matchedItem.brokerage,
               brokerage_two: matchedItem.brokerage_two,
@@ -1907,6 +1923,7 @@ export default {
     },
     // 获取单张图片信息
     getPic(pc) {
+      if (!pc || Array.isArray(pc)) return;
       switch (this.picTit) {
         case 'danFrom':
           this.formValidate.image = pc.att_dir;

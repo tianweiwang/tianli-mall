@@ -20,6 +20,7 @@ use app\services\activity\coupon\StoreCouponUserServices;
 use app\services\activity\seckill\StoreSeckillServices;
 use app\services\BaseServices;
 use app\services\activity\coupon\StoreCouponIssueServices;
+use app\services\marketplace\order\MarketplaceTradePolicy;
 use app\services\order\StoreCartServices;
 use app\services\order\StoreOrderServices;
 use app\services\other\QrcodeServices;
@@ -214,6 +215,13 @@ class StoreProductServices extends BaseServices
      */
     public function setShow(array $ids, int $is_show)
     {
+        return app()->make(\app\services\marketplace\product\LegacyProductWriteServices::class)->run($ids,function()use($ids,$is_show){
+            \app\services\marketplace\product\LegacyProductWriteServices::showEligibility($ids,(bool)$is_show);
+            return $this->legacySetShow($ids,$is_show);
+        });
+    }
+    private function legacySetShow(array $ids, int $is_show)
+    {
         if (empty($ids)) throw new AdminException('参数错误');
 //        if ($is_show == 0) {
 //            //下架检测是否有参与活动商品
@@ -330,7 +338,8 @@ class StoreProductServices extends BaseServices
         $productInfo['protection_list'] = $productInfo['protection_list'] != '' ? array_map('intval', explode(',', $productInfo['protection_list'])) : [];
         /** @var StoreProductAttrServices $storeProductAttrServices */
         $storeProductAttrServices = app()->make(StoreProductAttrServices::class);
-        //无属性添加默认属性
+        $temporaryDefault = null; $temporaryDefinition = null;
+        // Missing definitions are synthesized for this response; GET never repairs persistent SKU identity.
         if (!$storeProductAttrResultServices->getResult(['product_id' => $id, 'type' => 0])) {
             $attr = [
                 [
@@ -356,12 +365,25 @@ class StoreProductServices extends BaseServices
                 'brokerage' => 0,
                 'brokerage_two' => 0,
             ];
-            $skuList = $this->validateProductAttr($attr, $detail, $id, 0, 1, true);
-            $storeProductAttrServices->saveProductAttr($skuList, $id, 0);
-            $this->dao->update($id, ['spec_type' => 0]);
+            $temporaryDefault = ['image'=>$productInfo['image'],'vip_price'=>$productInfo['vip_price'] ?? 0,
+                'price'=>$productInfo['price'],'cost'=>$productInfo['cost'],'ot_price'=>$productInfo['ot_price'],
+                'stock'=>$productInfo['stock'],'bar_code'=>'','bar_code_number'=>'','weight'=>0,'volume'=>0,
+                'brokerage'=>0,'brokerage_two'=>0,'unique'=>'','coupon_id'=>0,'disk_info'=>''];
+            $persisted = \think\facade\Db::name('store_product_attr_value')->where('product_id',$id)->where('type',0)->order('id','asc')->select()->toArray();
+            if (count($persisted) === 1) $temporaryDefault = array_merge($temporaryDefault,$persisted[0]);
+            $productInfo['spec_type'] = 0;
+            if (count($persisted) > 1) {
+                $temporaryDefinition = ['attr'=>[['value'=>'规格','detail'=>array_values(array_unique(array_column($persisted,'suk')))]],'value'=>[]];
+                foreach ($persisted as $sku) {
+                    $entry = $sku; $entry['detail'] = ['规格'=>$sku['suk']]; $entry['attr_arr'] = [$sku['suk']]; $entry['pic'] = $sku['image'];
+                    $entry['virtual_list'] = app()->make(StoreProductVirtualServices::class)->getArr($sku['unique'],$id);
+                    $temporaryDefinition['value'][] = $entry;
+                }
+                $productInfo['spec_type'] = 1;
+            }
         }
         if ($productInfo['spec_type'] == 1) {
-            $result = $storeProductAttrResultServices->getResult(['product_id' => $id, 'type' => 0]);
+            $result = $temporaryDefinition ?? $storeProductAttrResultServices->getResult(['product_id' => $id, 'type' => 0]);
             $attrInfo = $storeProductAttrValueServices->getColumn(['product_id' => $id, 'type' => 0]);
             foreach ($result['value'] as $k => $v) {
                 if (!isset($v['is_show'])) {
@@ -402,7 +424,7 @@ class StoreProductServices extends BaseServices
         } else {
             /** @var StoreProductVirtualServices $virtualService */
             $virtualService = app()->make(StoreProductVirtualServices::class);
-            $result = $storeProductAttrValueServices->getOne(['product_id' => $id, 'type' => 0]);
+            $result = $temporaryDefault ?? $storeProductAttrValueServices->getOne(['product_id' => $id, 'type' => 0]);
             $productInfo['items'] = [];
             $productInfo['attrs'] = [];
             $productInfo['attr'] = [
@@ -591,7 +613,7 @@ class StoreProductServices extends BaseServices
      */
     public function createSpu()
     {
-        return substr(implode(NULL, array_map('ord', str_split(substr(uniqid(), 7, 13), 1))), 0, 8) . str_pad((string)mt_rand(1, 99999), 5, '0', STR_PAD_LEFT);
+        return substr(implode('', array_map('ord', str_split(substr(uniqid(), 7, 13), 1))), 0, 8) . str_pad((string)mt_rand(1, 99999), 5, '0', STR_PAD_LEFT);
     }
 
     /**
@@ -600,6 +622,51 @@ class StoreProductServices extends BaseServices
      * @param array $data
      */
     public function save(int $id, array $data)
+    {
+        if($id===0&&in_array($data['type']??0,[-1,'-1'],true)
+            &&\app\services\marketplace\product\LegacyProductWriteServices::enabled())return $this->saveMaterializedCopy($data);
+        return app()->make(\app\services\marketplace\product\LegacyProductWriteServices::class)->run($id?[$id]:[],function()use($id,$data){
+            \app\services\marketplace\product\LegacyProductWriteServices::saveReferences($id,$data);
+            return $this->legacySave($id,$data);
+        },$id===0,true);
+    }
+    /** Strict copy commits only already-published target-merchant media. */
+    private function saveMaterializedCopy(array $data)
+    {
+        $writer=app()->make(\app\services\marketplace\product\LegacyProductWriteServices::class);
+        $scope=$writer->authorizeCurrentRequest();
+        $copy=app()->make(CopyTaobaoServices::class);
+        $publisher=app()->make(\app\services\marketplace\product\PlatformProductMediaServices::class);$plan=[];
+        try {
+            $plan=$copy->prepareCopyPlan($data,$scope);
+            $id=$writer->run([],function()use($data,$copy,$publisher,&$plan){
+                $rows=$publisher->publishCopyPlanInCurrentWriter(0,$plan);
+                $converted=$copy->applyCopyPlan($data,$plan,$rows);
+                if(!CopyTaobaoServices::releaseCopyPlan($plan)){
+                    $plan['receipt']['cleanup_complete']=false;throw new \crmeb\exceptions\AuthUnavailableException();
+                }
+                \app\services\marketplace\product\LegacyProductWriteServices::saveReferences(0,$converted);
+                $plan['receipt']['phase']='product_save';$plan['receipt']['database_committed']=null;
+                return $this->legacySave(0,$converted,true);
+            },true,true);
+            $publisher->finishCopyPlan($plan,true);return $id;
+        } catch(\Throwable $error) {
+            $closed=CopyTaobaoServices::releaseCopyPlan($plan);
+            if(isset($plan['receipt'])){
+                if(!$closed)$plan['receipt']['cleanup_complete']=false;
+                $publisher->finishCopyPlan($plan,false);
+                throw new \app\services\marketplace\attachment\MerchantAttachmentOperationException($plan['receipt']);
+            }
+            if(!$closed)throw new \app\services\marketplace\attachment\MerchantAttachmentOperationException([
+                'complete'=>false,'phase'=>'copy_prefetch_cleanup','physical_changed'=>true,'physical_complete'=>false,
+                'database_committed'=>false,'cleanup_complete'=>false]);
+            throw $error;
+        } finally {
+            CopyTaobaoServices::releaseCopyPlan($plan);
+        }
+    }
+
+    private function legacySave(int $id, array $data,bool $copyMaterialized=false)
     {
         if (count($data['cate_id']) < 1) throw new AdminException('请选择商品分类');
         if (!$data['store_name']) throw new AdminException('请输入商品名称');
@@ -648,7 +715,9 @@ class StoreProductServices extends BaseServices
                 $item['brokerage'] = 0;
                 $item['brokerage_two'] = 0;
             }
-            if (($item['brokerage'] + $item['brokerage_two']) > $item['price']) {
+            $amount=\app\services\marketplace\product\LegacyProductWriteServices::class;
+            $item['brokerage']=$amount::money($item['brokerage']);$item['brokerage_two']=$amount::money($item['brokerage_two']);$item['price']=$amount::money($item['price']);
+            if (bccomp(bcadd($item['brokerage'], $item['brokerage_two'], 2), $item['price'], 2)>0) {
                 throw new AdminException('一二级返佣相加不能大于商品售价');
             }
             if (isset($item['detail'])) {
@@ -684,17 +753,18 @@ class StoreProductServices extends BaseServices
                 $filtered = array_filter($detail, function ($item) {
                     return $item['is_show'] == 1;
                 });
-                $data['price'] = min(array_column($filtered, 'price'));
-                $data['ot_price'] = min(array_column($filtered, 'ot_price'));
-                $data['cost'] = isset($data['cost']) ? min(array_column($filtered, 'cost')) : 0;
+                if($filtered===[])$filtered=$detail;
+                $data['price'] = \app\services\marketplace\product\LegacyProductWriteServices::minimum(array_column($filtered, 'price'));
+                $data['ot_price'] = \app\services\marketplace\product\LegacyProductWriteServices::minimum(array_column($filtered, 'ot_price'));
+                $data['cost'] = \app\services\marketplace\product\LegacyProductWriteServices::minimum(array_column($filtered, 'cost'));
                 if (!$data['cost']) {
                     $data['cost'] = 0;
                 }
             }
         } else {
-            $data['price'] = min(array_column($detail, 'price'));
-            $data['ot_price'] = min(array_column($detail, 'ot_price'));
-            $data['cost'] = isset($data['cost']) ? min(array_column($detail, 'cost')) : 0;
+            $data['price'] = \app\services\marketplace\product\LegacyProductWriteServices::minimum(array_column($detail, 'price'));
+            $data['ot_price'] = \app\services\marketplace\product\LegacyProductWriteServices::minimum(array_column($detail, 'ot_price'));
+            $data['cost'] = \app\services\marketplace\product\LegacyProductWriteServices::minimum(array_column($detail, 'cost'));
             if (!$data['cost']) {
                 $data['cost'] = 0;
             }
@@ -724,7 +794,7 @@ class StoreProductServices extends BaseServices
         if (isset($data['description_images'])) {
             $descriptionImages = $data['description_images'];
         }
-        $this->transaction(function () use ($id, $is_copy, $data, $descriptionImages, $description, $cate_id, $storeDescriptionServices, $storeProductCateServices, $storeProductAttrServices, $storeProductCouponServices, $storeCategoryServices, $detail, $attr, $coupon_ids, $type, $slider_image) {
+        return $this->transaction(function () use ($id, $is_copy, $data, $descriptionImages, $description, $cate_id, $storeDescriptionServices, $storeProductCateServices, $storeProductAttrServices, $storeProductCouponServices, $storeCategoryServices, $detail, $attr, $coupon_ids, $type, $slider_image, $copyMaterialized) {
             if ($data['spec_type'] == 0) {
                 $attr = [
                     [
@@ -756,20 +826,16 @@ class StoreProductServices extends BaseServices
                 $storeDescriptionServices->saveDescription($id, $description);
                 $cateData = [];
                 $time = time();
-                $cateGory = $storeCategoryServices->getColumn([['id', 'IN', $cate_id]], 'id,pid', 'id');
+                $currentParents = \app\services\marketplace\product\LegacyProductWriteServices::categories($cate_id);
                 foreach ($cate_id as $cid) {
-                    if ($cid && isset($cateGory[$cid]['pid'])) {
-                        $cateData[] = ['product_id' => $id, 'cate_id' => $cid, 'cate_pid' => $cateGory[$cid]['pid'] ?: $cid, 'status' => $data['is_show'], 'add_time' => $time];
+                    if ($cid && isset($currentParents[$cid])) {
+                        $cateData[] = ['product_id' => $id, 'cate_id' => $cid, 'cate_pid' => $currentParents[$cid], 'status' => $data['is_show'], 'add_time' => $time];
                     }
                 }
                 $storeProductCateServices->change($id, $cateData);
                 $skuList = $this->validateProductAttr($attr, $detail, $id);
                 $attrRes = $storeProductAttrServices->saveProductAttr($skuList, $id, 0, $data['is_vip'], $data['virtual_type']);
-                if (!empty($coupon_ids)) {
-                    $storeProductCouponServices->setCoupon($id, $coupon_ids);
-                } else {
-                    $storeProductCouponServices->delete(['product_id' => $id]);
-                }
+                \app\services\marketplace\product\LegacyProductWriteServices::coupons($id,$coupon_ids);
                 if (!$attrRes) throw new AdminException('添加失败');
             } else {
                 $data['add_time'] = time();
@@ -779,25 +845,25 @@ class StoreProductServices extends BaseServices
                 $storeDescriptionServices->saveDescription($res->id, $description);
                 $cateData = [];
                 $time = time();
-                $cateGory = $storeCategoryServices->getColumn([['id', 'IN', $cate_id]], 'id,pid', 'id');
+                $currentParents = \app\services\marketplace\product\LegacyProductWriteServices::categories($cate_id);
                 foreach ($cate_id as $cid) {
-                    if ($cid && isset($cateGory[$cid]['pid'])) {
-                        $cateData[] = ['product_id' => $res->id, 'cate_id' => $cid, 'cate_pid' => $cateGory[$cid]['pid'], 'status' => $data['is_show'], 'add_time' => $time];
+                    if ($cid && isset($currentParents[$cid])) {
+                        $cateData[] = ['product_id' => $res->id, 'cate_id' => $cid, 'cate_pid' => $currentParents[$cid], 'status' => $data['is_show'], 'add_time' => $time];
                     }
                 }
                 $storeProductCateServices->change($res->id, $cateData);
                 $skuList = $this->validateProductAttr($attr, $detail, $res->id, 0, 1, true);
                 $attrRes = $storeProductAttrServices->saveProductAttr($skuList, $res->id, 0, $data['is_vip'], $data['virtual_type']);
-                if (!empty($coupon_ids)) $storeProductCouponServices->setCoupon($res->id, $coupon_ids);
+                \app\services\marketplace\product\LegacyProductWriteServices::coupons((int)$res->id,$coupon_ids);
                 if (!$attrRes) throw new AdminException('添加失败');
 
                 //采集商品下载图片
-                if ($type == -1) {
+                if ($type == -1 && !$copyMaterialized) {
                     $s_image_down = [];
                     //下载商品轮播图
                     foreach ($slider_image as $s_image) {
                         if (sys_config('queue_open', 0) == 1) {
-                            ProductCopyJob::dispatch('copySliderImage', [$res->id, $s_image, count($slider_image)]);
+                            \app\services\marketplace\product\LegacyProductWriteServices::afterCommit(static fn()=>ProductCopyJob::dispatch('copySliderImage', [$res->id, $s_image, count($slider_image)]));
                         } else {
                             //下载图片
                             $s_image_down[] = app()->make(CopyTaobaoServices::class)->downloadCopyImage(!is_int(strpos($s_image, 'http')) ? 'http://' . ltrim($s_image, '\//') : $s_image);
@@ -808,7 +874,7 @@ class StoreProductServices extends BaseServices
                     preg_match_all('#<img.*?src="([^"]*)"[^>]*>#i', $description, $match);
                     foreach ($match[1] as $d_image) {
                         if (sys_config('queue_open', 0) == 1) {
-                            ProductCopyJob::dispatch('copyDescriptionImage', [$res->id, $description, $d_image, count($match[1])]);
+                            \app\services\marketplace\product\LegacyProductWriteServices::afterCommit(static fn()=>ProductCopyJob::dispatch('copyDescriptionImage', [$res->id, $description, $d_image, count($match[1])]));
                         } else {
                             $d_img = app()->make(CopyTaobaoServices::class)->downloadCopyImage(!is_int(strpos($d_image, 'http')) ? 'http://' . ltrim($d_image, '\//') : $d_image);
                             $description = str_replace($d_image, $d_img, $description);
@@ -820,10 +886,13 @@ class StoreProductServices extends BaseServices
                     $attrValueList = $productAttrValue->getColumn(['product_id' => $res->id, 'type' => 0], 'image', 'id');
                     foreach ($attrValueList as $value_id => $value_image) {
                         if (sys_config('queue_open', 0) == 1) {
-                            ProductCopyJob::dispatch('copyAttrImage', [$value_id, $value_image]);
+                            \app\services\marketplace\product\LegacyProductWriteServices::afterCommit(static fn()=>ProductCopyJob::dispatch('copyAttrImage', [$value_id, $value_image]));
                         } else {
                             $v_img = app()->make(CopyTaobaoServices::class)->downloadCopyImage(!is_int(strpos($value_image, 'http')) ? 'http://' . ltrim($value_image, '\//') : $value_image);
-                            $productAttrValue->update($value_id, ['image' => $v_img]);
+                            $guard=\app\services\marketplace\product\LegacyProductWriteServices::class;$guard::assertParent((int)$res->id);
+                            $query=\think\facade\Db::name('store_product_attr_value')->where('id',$value_id)->where('product_id',$res->id)->where('type',0);
+                            $guard::query($query);$affected=$query->update(['image'=>$v_img]);
+                            if(!is_int($affected)||$affected<0||$affected>1||$query->value('image')!==$v_img)throw new \crmeb\exceptions\AuthUnavailableException();
                         }
                     }
 
@@ -833,6 +902,7 @@ class StoreProductServices extends BaseServices
                     }
                 }
             }
+            return $id ?: (int)$res->id;
         });
     }
 
@@ -978,6 +1048,10 @@ class StoreProductServices extends BaseServices
      */
     public function del(int $id)
     {
+        return app()->make(\app\services\marketplace\product\LegacyProductWriteServices::class)->run([$id],fn()=>$this->legacyDelete($id));
+    }
+    private function legacyDelete(int $id)
+    {
         if (!$id) throw new AdminException('参数错误');
         $productInfo = $this->dao->get($id);
         if (!$productInfo) throw new AdminException('商品不存在');
@@ -986,7 +1060,7 @@ class StoreProductServices extends BaseServices
         if ($productInfo['is_del'] == 1) {
             $data['is_del'] = 0;
             $res = $this->dao->update($id, $data);
-            $storeProductCateServices->update(['product_id' => $id], ['status' => 1]);
+            $storeProductCateServices->update(['product_id' => $id], ['status' => \app\services\marketplace\product\LegacyProductWriteServices::categoryStatus($id)]);
             if (!$res) throw new AdminException('恢复失败');
             return '恢复成功';
         } else {
@@ -1214,6 +1288,10 @@ class StoreProductServices extends BaseServices
      */
     public function create(array $data)
     {
+        return app()->make(\app\services\marketplace\product\LegacyProductWriteServices::class)->run([],fn()=>$this->legacyCreate($data),true);
+    }
+    private function legacyCreate(array $data)
+    {
         return $this->dao->save($data);
     }
 
@@ -1237,7 +1315,7 @@ class StoreProductServices extends BaseServices
         }
         [$page, $limit] = $this->getPageValue();
         $where['vip_user'] = $uid ? app()->make(UserServices::class)->value(['uid' => $uid], 'is_money_level') : 0;
-        $list = $this->dao->getSearchList($where, $page, $limit, ['id,store_name,cate_id,image,IFNULL(sales, 0) + IFNULL(ficti, 0) as sales,price,stock,activity,ot_price,spec_type,recommend_image,unit_name,is_vip,vip_price,is_virtual,presale,custom_form,virtual_type,min_qty,label_list']);
+        $list = $this->dao->getPublicSearchList($where, $page, $limit, ['id,store_name,cate_id,image,IFNULL(sales, 0) + IFNULL(ficti, 0) as sales,price,stock,activity,ot_price,spec_type,recommend_image,unit_name,is_vip,vip_price,is_virtual,presale,custom_form,virtual_type,min_qty,label_list']);
         /** @var MemberCardServices $memberCardService */
         $memberCardService = app()->make(MemberCardServices::class);
         $vipStatus = $memberCardService->isOpenMemberCard('vip_price');
@@ -1266,7 +1344,7 @@ class StoreProductServices extends BaseServices
             if (!$this->vipIsOpen(!!$item['is_vip'], $vipStatus)) {
                 $item['vip_price'] = 0;
             }
-            $item['cart_button'] = $item['is_virtual'] || $item['virtual_type'] == 3 || $item['presale'] || json_decode($item['custom_form'], true) ? 0 : 1;
+            $item['cart_button'] = $item['is_virtual'] || $item['virtual_type'] == 3 || $item['presale'] || (json_decode($item['custom_form'], true) && !MarketplaceTradePolicy::v1CreateEnabled()) ? 0 : 1;
             if (count($item['star'])) {
                 $item['star'] = bcdiv((string)array_sum(array_column($item['star'], 'product_score')), (string)count($item['star']), 1);
             } else {
@@ -1278,7 +1356,7 @@ class StoreProductServices extends BaseServices
         }
         $list = $this->getActivityList($list);
         $list = $this->getProduceOtherList($list, $uid, !!$where['type']);
-        return $list;
+        return app()->make(\app\services\marketplace\PublicCatalogServices::class)->listOutput($list);
     }
 
     /**
@@ -1298,8 +1376,9 @@ class StoreProductServices extends BaseServices
             $services = app()->make(StoreProductAttrValueServices::class);
             $attList = $services->getColumn([
                 'product_id' => $productIds,
-                'type' => 0
-            ], 'count(*)', 'product_id');
+                'type' => 0,
+                'is_show' => 1
+            ], 'product_id', 'product_id');
             if ($uid) {
                 /** @var StoreCartServices $cartServices */
                 $cartServices = app()->make(StoreCartServices::class);
@@ -1449,9 +1528,9 @@ class StoreProductServices extends BaseServices
             $page = 1;
             $limit = $num;
         }
-        $list = $this->dao->getSearchList($where, $page, $limit, ['id,store_name,cate_id,image,IFNULL(sales, 0) + IFNULL(ficti, 0) as sales,price,stock,activity,unit_name,presale,is_vip,vip_price']);
+        $list = $this->dao->getPublicSearchList($where, $page, $limit, ['id,store_name,cate_id,image,IFNULL(sales, 0) + IFNULL(ficti, 0) as sales,price,stock,activity,unit_name,presale,is_vip,vip_price']);
         $list = $this->getActivityList($list);
-        return $list;
+        return app()->make(\app\services\marketplace\PublicCatalogServices::class)->listOutput($list);
     }
 
     /**
@@ -1469,12 +1548,11 @@ class StoreProductServices extends BaseServices
         $uid = (int)$request->uid();
         $data['uid'] = $uid;
 
-        $storeInfo = $this->dao->getOne(['id' => $id, 'is_show' => 1, 'is_del' => 0], '*', ['description']);
-        if (!$storeInfo) {
-            throw new AdminException('商品不存在');
-        } else {
-            $storeInfo = $storeInfo->toArray();
-        }
+        $catalog = app()->make(\app\services\marketplace\PublicCatalogServices::class);
+        $definition = $catalog->ordinaryDefinition($id,$uid,$type);
+        $storeInfo = $catalog->displayRoot($definition['root']);
+        $storeInfo['stock'] = $definition['stock'];
+        $storeInfo['default_sku'] = $definition['default_sku'];
         $siteUrl = sys_config('site_url');
         $storeInfo['image'] = set_file_url($storeInfo['image'], $siteUrl);
         $storeInfo['image_base'] = set_file_url($storeInfo['image'], $siteUrl);
@@ -1535,12 +1613,13 @@ class StoreProductServices extends BaseServices
         $storeInfo['presale_start_time'] = date('Y-m-d H:i', $storeInfo['presale_start_time']);
         $storeInfo['presale_end_time'] = date('Y-m-d H:i', $storeInfo['presale_end_time']);
 
-        //有自定义表单或预售或虚拟不展示加入购物车按钮
-        $storeInfo['cart_button'] = $storeInfo['custom_form'] || $storeInfo['presale'] || $storeInfo['is_virtual'] || $storeInfo['virtual_type'] == 3 ? 0 : 1;
+        // V1普通商品在确认页填写表单；其他情况保持原加购限制
+        $storeInfo['cart_button'] = ($storeInfo['custom_form'] && !MarketplaceTradePolicy::v1CreateEnabled()) || $storeInfo['presale'] || $storeInfo['is_virtual'] || $storeInfo['virtual_type'] == 3 ? 0 : 1;
 
         /** @var StoreProductAttrServices $storeProductAttrServices */
         $storeProductAttrServices = app()->make(StoreProductAttrServices::class);
-        list($productAttr, $productValue) = $storeProductAttrServices->getProductAttrDetail($id, $uid, $type, 0);
+        $productAttr = $definition['attributes'];
+        $productValue = $definition['raw_values'];
         $attrPics = [];
         foreach ($productAttr as $attrValues) {
             foreach ($attrValues['attr_value'] as $picArr) {
@@ -1550,48 +1629,13 @@ class StoreProductServices extends BaseServices
             }
         }
         $storeInfo['attrPics'] = $attrPics;
-        //无属性添加默认属性
-        if (empty($productValue)) {
-            $attr = [
-                [
-                    'value' => '规格',
-                    'detailValue' => '',
-                    'attrHidden' => '',
-                    'detail' => ['默认']
-                ]
-            ];
-            $detail[0] = [
-                'value1' => '默认',
-                'detail' => ['规格' => '默认'],
-                'pic' => $storeInfo['image'],
-                'price' => $storeInfo['price'],
-                'cost' => $storeInfo['cost'],
-                'ot_price' => $storeInfo['ot_price'],
-                'stock' => $storeInfo['stock'],
-                'bar_code' => '',
-                'bar_code_number' => '',
-                'weight' => 0,
-                'volume' => 0,
-                'brokerage' => 0,
-                'brokerage_two' => 0,
-            ];
-            $skuList = $this->validateProductAttr($attr, $detail, $id, 0, 1, true);
-            $storeProductAttrServices->saveProductAttr($skuList, $id, 0);
-        }
         $attrValue = $productValue;
+        $data['spec_unique'] = $definition['spec_unique'];
         if (!$storeInfo['spec_type']) {
             $productAttr = [];
             $productValue = [];
-            $data['spec_unique'] = $attrValue['默认']['unique'];
-        } else {
-            foreach ($productValue as &$sku) {
-                if ($sku['is_show'] == 0) {
-                    $storeInfo['stock'] = $storeInfo['stock'] - $sku['stock'];
-                    $sku['stock'] = 0;
-                }
-            }
-            $data['spec_unique'] = '';
         }
+        if (!$definition['definition_complete']) $storeInfo['cart_button'] = 0;
         $data['productAttr'] = $productAttr;
         $data['productValue'] = $productValue;
         $data['storeInfo'] = $storeInfo;
@@ -1619,7 +1663,7 @@ class StoreProductServices extends BaseServices
                     $user->is_promoter = 1;
                 }
             }
-            $data['priceName'] = $this->getPacketPrice($storeInfo, $attrValue, $uid);
+            $data['priceName'] = $attrValue ? $this->getPacketPrice($storeInfo, $attrValue, $uid) : 0;
             //用户访问事件
             event('UserVisitListener', [$uid, $id, 'product', $storeInfo['cate_id'], 'view']);
         }
@@ -1630,7 +1674,7 @@ class StoreProductServices extends BaseServices
         [$replyCount, $goodReply, $replyChance] = $storeProductReplyService->getProductReplyData($id);
         $data['replyChance'] = $replyChance;
         $data['replyCount'] = $replyCount;
-        $data['mer_id'] = 0;
+        $data['mer_id'] = $definition['root']['mer_id'];
         $vip_user = $uid ? app()->make(UserServices::class)->value(['uid' => $uid], 'is_money_level') : 0;
         if ($storeInfo['recommend_list'] != '') {
             $recommend_list = explode(',', $storeInfo['recommend_list']);
@@ -1657,7 +1701,7 @@ class StoreProductServices extends BaseServices
             'visit_time' => date('Y-m-d H:i:s'),
         ]]);
 
-        return $data;
+        return $catalog->detailOutput($data,$definition);
     }
 
     /**
@@ -1777,9 +1821,13 @@ class StoreProductServices extends BaseServices
      * @param bool $is_show
      * @return array|float|int|mixed|string
      */
-    public function setLevelPrice($price, int $uid, $userInfo, $vipStatus, $discount = 0, $vipPrice = 0.00, $is_vip = 0, $is_show = false)
+    public function setLevelPrice($price, int $uid, $userInfo, $vipStatus, $discount = 0, $vipPrice = 0.00, $is_vip = 0, $is_show = false, bool $marketplace = false)
     {
-        if (!(float)$price) return [0, 0, 'level'];
+        if ($marketplace) {
+            $price = \app\services\marketplace\order\MarketplaceDecimal::value($price);
+            if (bccomp($price, '0.00', 2) === 0) return ['0.00', '0.00', 'level'];
+            $vipPrice = $vipPrice === 0.00 ? '0.00' : \app\services\marketplace\order\MarketplaceDecimal::value($vipPrice);
+        } elseif (!(float)$price) return [0, 0, 'level'];
         if (!$vipStatus) $is_vip = 0;
         //已登录
         if ($uid) {
@@ -1800,9 +1848,15 @@ class StoreProductServices extends BaseServices
             //没登录
             $discount = 100;
         }
+        if ($marketplace) $discount = \app\services\marketplace\order\MarketplaceDecimal::value($discount);
         $discount = bcdiv((string)$discount, '100', 2);
         //执行减去会员优惠金额
-        [$truePrice, $vip_truePrice, $type] = $this->isPayLevelPrice($uid, $userInfo, $vipStatus, $price, $discount, $vipPrice, $is_vip, $is_show);
+        [$truePrice, $vip_truePrice, $type] = $this->isPayLevelPrice($uid, $userInfo, $vipStatus, $price, $discount, $vipPrice, $is_vip, $is_show, $marketplace);
+        if ($marketplace) {
+            $truePrice = bccomp($truePrice, '0.01', 2) < 0 ? '0.01' : $truePrice;
+            $vip_truePrice = bccomp($vip_truePrice, $price, 2) === 0 ? bcsub($vip_truePrice, '0.01', 2) : $vip_truePrice;
+            return [$truePrice, $vip_truePrice, $type];
+        }
         //返回优惠后的总金额
         $truePrice = $truePrice < 0.01 ? 0.01 : $truePrice;
         //优惠的金额
@@ -1981,37 +2035,37 @@ class StoreProductServices extends BaseServices
                         $k = 0;
                         if ($is_num) {
                             $bastNumber = (int)sys_config('bast_number', 0); //TODO 精品推荐个数
-                            $list = $bastNumber ? $list = $this->dao->getRecommendProduct($where, $field, $bastNumber, $page, $limit) : [];
+                            $list = $bastNumber ? $list = $this->dao->getPublicRecommendProduct($where, $field, $bastNumber, $page, $limit) : [];
                         } else {
-                            $list = $this->dao->getRecommendProduct($where, $field, 0, $page, $limit);
+                            $list = $this->dao->getPublicRecommendProduct($where, $field, 0, $page, $limit);
                         }
                         break;
                     case 'is_new': //首发新品
                         $k = 1;
                         if ($is_num) {
                             $firstNumber = (int)sys_config('first_number', 0); //TODO 首发新品个数
-                            $list = $firstNumber ? $list = $this->dao->getRecommendProduct($where, $field, $firstNumber, $page, $limit) : [];
+                            $list = $firstNumber ? $list = $this->dao->getPublicRecommendProduct($where, $field, $firstNumber, $page, $limit) : [];
                         } else {
-                            $list = $this->dao->getRecommendProduct($where, $field, 0, $page, $limit);
+                            $list = $this->dao->getPublicRecommendProduct($where, $field, 0, $page, $limit);
                         }
                         break;
                     case 'is_benefit': //首页促销单品
                         $k = 2;
                         if ($is_num) {
                             $promotionNumber = (int)sys_config('promotion_number', 0); //TODO 首发新品个数
-                            $list = $promotionNumber ? $list = $this->dao->getRecommendProduct($where, $field, $promotionNumber, $page, $limit) : [];
+                            $list = $promotionNumber ? $list = $this->dao->getPublicRecommendProduct($where, $field, $promotionNumber, $page, $limit) : [];
                         } else {
-                            $list = $this->dao->getRecommendProduct($where, $field, 0, $page, $limit);
+                            $list = $this->dao->getPublicRecommendProduct($where, $field, 0, $page, $limit);
                         }
                         break;
                     case 'is_hot': //热门榜单
                         $k = 3;
                         $hotNumber = $is_num ? 3 : 0;
-                        $list = $this->dao->getRecommendProduct($where, $field, $hotNumber, $page, $limit);
+                        $list = $this->dao->getPublicRecommendProduct($where, $field, $hotNumber, $page, $limit);
                         break;
                     case 'is_vip': //会员
                         $k = 4;
-                        $list = $this->dao->getRecommendProduct($where, $field, 0, $page, $limit);
+                        $list = $this->dao->getPublicRecommendProduct($where, $field, 0, $page, $limit);
                         break;
                 }
                 if ($list) {
@@ -2023,7 +2077,7 @@ class StoreProductServices extends BaseServices
                         }
                     }
                 }
-                if (isset($k)) $data[$k] = $list;
+                if (isset($k)) $data[$k] = app()->make(\app\services\marketplace\PublicCatalogServices::class)->listOutput($this->publicListDisplay($list));
             }
         }
         return $data;
@@ -2044,7 +2098,7 @@ class StoreProductServices extends BaseServices
     {
         [$page, $limit] = $this->getPageValue();
         $where['vip_user'] = $uid ? app()->make(UserServices::class)->value(['uid' => $uid], 'is_money_level') : 0;
-        $list = $this->dao->getRecommendProduct($where, $field, $num, $page, $limit);
+        $list = $this->dao->getPublicRecommendProduct($where, $field, $num, $page, $limit);
         if ($list) {
             $list = get_thumb_water($list, $type);
             $list = $this->getActivityList($list);
@@ -2057,7 +2111,7 @@ class StoreProductServices extends BaseServices
                 }
             }
         }
-        return $list;
+        return app()->make(\app\services\marketplace\PublicCatalogServices::class)->listOutput($this->publicListDisplay($list));
     }
 
     /**
@@ -2094,7 +2148,7 @@ class StoreProductServices extends BaseServices
      */
     public function getProductWords(int $productId)
     {
-        $productInfo = $this->dao->getOne(['is_del' => 0, 'is_show' => 1, 'id' => $productId]);
+        $productInfo = app()->make(\app\services\marketplace\PublicCatalogServices::class)->ordinaryRoot($productId);
         $keyWords = "";
         if ($productInfo) {
             $oneKey = "crmeb-fu致文本 Http:/ZБ";
@@ -2119,18 +2173,29 @@ class StoreProductServices extends BaseServices
      * @param bool $is_show
      * @return float|int|mixed|string
      */
-    public function isPayLevelPrice(int $uid, $userInfo, $vipStatus, $price, string $discount, $payVipPrice = 0.00, $is_vip = 0, $is_show = false)
+    public function isPayLevelPrice(int $uid, $userInfo, $vipStatus, $price, string $discount, $payVipPrice = 0.00, $is_vip = 0, $is_show = false, bool $marketplace = false)
     {
+        if ($marketplace) {
+            $price = \app\services\marketplace\order\MarketplaceDecimal::value($price);
+            $payVipPrice = $payVipPrice === 0.00 ? '0.00' : \app\services\marketplace\order\MarketplaceDecimal::value($payVipPrice);
+            $discount = \app\services\marketplace\order\MarketplaceDecimal::value($discount);
+        }
         //is_vip == 0表示会员价格不启用，展示为零
-        if ($is_vip == 0) $payVipPrice = 0;
+        if ($is_vip == 0) $payVipPrice = $marketplace ? '0.00' : 0;
         if (!$userInfo && $uid) {
             //检测用户是否是付费会员
             /** @var  UserServices $userService */
             $userService = app()->make(UserServices::class);
             $userInfo = $userService->getUserInfo($uid);
         }
-        $noPayVipPrice = ($discount && $discount != 0.00) ? bcmul((string)$discount, (string)$price, 2) : $price;
-        if ($payVipPrice < $noPayVipPrice && $payVipPrice > 0) {
+        if ($marketplace) {
+            $noPayVipPrice = bccomp($discount, '0.00', 2) !== 0 ? bcmul($discount, $price, 2) : $price;
+        } else {
+            $noPayVipPrice = ($discount && $discount != 0.00) ? bcmul((string)$discount, (string)$price, 2) : $price;
+        }
+        if ($marketplace
+            ? (bccomp($payVipPrice, $noPayVipPrice, 2) < 0 && bccomp($payVipPrice, '0.00', 2) > 0)
+            : ($payVipPrice < $noPayVipPrice && $payVipPrice > 0)) {
             $vipPrice = $payVipPrice;
             $type = 'member';
         } else {
@@ -2186,6 +2251,7 @@ class StoreProductServices extends BaseServices
         $data = $this->dao->getAdvanceList($where, $page, $limit);
         foreach ($data['list'] as &$item) {
         }
+        $data['list'] = app()->make(\app\services\marketplace\PublicCatalogServices::class)->listOutput($this->publicListDisplay($data['list']));
         return $data;
     }
 
@@ -2198,13 +2264,14 @@ class StoreProductServices extends BaseServices
      */
     public function getCode(int $id, string $userType, $user)
     {
+        app()->make(\app\services\marketplace\PublicCatalogServices::class)->ordinaryRoot($id);
         if (!$id || !$this->isValidProduct($id, 'id')) {
             throw new ApiException('商品不存在');
         }
         if ($userType == 'routine') {
             /** @var QrcodeServices $qrcodeService */
             $qrcodeService = app()->make(QrcodeServices::class);
-            $url = $qrcodeService->getRoutineQrcodePath($id, $user['uid'], 0, ['is_promoter' => $user['is_promoter']]);
+            $url = $qrcodeService->getCatalogRoutineQrcodePath($id, $user['uid'], 0, ['is_promoter' => $user['is_promoter']]);
             if (!$url) {
                 throw new ApiException('二维码生成失败');
             } else {
@@ -2223,6 +2290,18 @@ class StoreProductServices extends BaseServices
      */
     public function batchSetting($data)
     {
+        return app()->make(\app\services\marketplace\product\LegacyProductWriteServices::class)->run($data['ids'],function()use($data){
+            $guard=\app\services\marketplace\product\LegacyProductWriteServices::class;
+            if((int)$data['type']===1)$guard::categories($data['cate_id']);
+            if((int)$data['type']===2)foreach($guard::targetIds()as$id){
+                $parent=$guard::assertParent($id);
+                if((int)$parent['virtual_type']===0)$guard::freight($guard::owner($id),$data['freight'],$data['temp_id']);
+            }
+            return $this->legacyBatchSetting($data);
+        },false,true);
+    }
+    private function legacyBatchSetting($data)
+    {
         $ids = $data['ids'];
         $batchData = [];
         if (!count($ids)) throw new AdminException('请选择商品');
@@ -2232,14 +2311,13 @@ class StoreProductServices extends BaseServices
                 if (!count($cate_id)) throw new AdminException('请选择分类');
                 /** @var StoreCategoryServices $storeCategoryServices */
                 $storeCategoryServices = app()->make(StoreCategoryServices::class);
-                $cateGory = $storeCategoryServices->getColumn([['id', 'IN', $cate_id]], 'id,pid', 'id');
-                if (!$cateGory) throw new AdminException('分类不存在');
+                $currentParents = \app\services\marketplace\product\LegacyProductWriteServices::categories($cate_id);
                 $time = time();
                 $cateData = [];
                 foreach ($cate_id as $cid) {
-                    if ($cid && isset($cateGory[$cid]['pid'])) {
+                    if ($cid && isset($currentParents[$cid])) {
                         foreach ($ids as $product_id) {
-                            $cateData[$product_id][] = ['product_id' => $product_id, 'cate_id' => $cid, 'cate_pid' => $cateGory[$cid]['pid'], 'status' => 1, 'add_time' => $time];
+                            $cateData[$product_id][] = ['product_id' => $product_id, 'cate_id' => $cid, 'cate_pid' => $currentParents[$cid], 'status' => \app\services\marketplace\product\LegacyProductWriteServices::categoryStatus($product_id), 'add_time' => $time];
                         }
                     }
                 }
@@ -2277,11 +2355,7 @@ class StoreProductServices extends BaseServices
                 /** @var StoreProductCouponServices $storeProductCouponServices */
                 $storeProductCouponServices = app()->make(StoreProductCouponServices::class);
                 foreach ($ids as $product_id) {
-                    if (!empty($data['coupon_ids'])) {
-                        $storeProductCouponServices->setCoupon($product_id, $data['coupon_ids']);
-                    } else {
-                        $storeProductCouponServices->delete(['product_id' => $product_id]);
-                    }
+                    \app\services\marketplace\product\LegacyProductWriteServices::coupons((int)$product_id,$data['coupon_ids']);
                 }
                 break;
             case 5:
@@ -2622,55 +2696,64 @@ class StoreProductServices extends BaseServices
 
     public function otherSave($id, $type, $data)
     {
-        $upProductData = [];
-        if ($type == 1) {
-            $upProductData = [
-                'is_sub' => $data['is_sub'],
-            ];
-        } elseif ($type == 2) {
-            $upProductData = [
-                'is_vip' => $data['is_vip'],
-                'vip_product' => $data['vip_product'],
-                'vip_product_type' => $data['vip_product_type'],
-            ];
+        return app()->make(\app\services\marketplace\product\LegacyProductWriteServices::class)->run([$id],function()use($id,$type,$data){
+            return $this->legacyOtherSave($id,$type,$data);
+        },false,true);
+    }
+    private function legacyOtherSave($id, $type, $data)
+    {
+        $guard=\app\services\marketplace\product\LegacyProductWriteServices::class;
+        $guard::assertParent($id);$type=(int)$type;
+        $upProductData=[];
+        if($type===1)$upProductData=['is_sub'=>$data['is_sub']];
+        elseif($type===2)$upProductData=['is_vip'=>$data['is_vip'],'vip_product'=>$data['vip_product'],'vip_product_type'=>$data['vip_product_type']];
+        if($upProductData)$this->dao->update($id,$upProductData);
+        $query=\think\facade\Db::name('store_product_attr_result')->where('product_id',$id)->where('type',0);
+        $guard::query($query);$rows=(clone$query)->lock(true)->select()->toArray();
+        if(count($rows)!==1)throw new \crmeb\exceptions\AuthUnavailableException();
+        $attrResult=json_decode($rows[0]['result'],true,512,JSON_THROW_ON_ERROR);
+        if(!is_array($attrResult)||!is_array($attrResult['value']??null))throw new \crmeb\exceptions\AuthUnavailableException();
+        $originalResult=$attrResult;
+        // Only these known decimal fields have numeric semantics; all other definition fields stay strict.
+        $sameDecimal=static function(mixed $existing,string $wanted):bool{
+            if(!is_int($existing)&&!is_float($existing)&&!is_string($existing))return false;
+            $text=(string)$existing;
+            return preg_match('/\A[0-9]+(?:\.[0-9]{1,2})?\z/D',$text)===1&&bccomp($text,$wanted,2)===0;
+        };
+        $seen=[];
+        foreach($data['attr_value']as$item){
+            $skuId=$guard::id($item['id']??null,2147483647);$unique=$item['unique']??null;
+            if(!is_string($unique)||isset($seen[$skuId]))throw new AdminException('请求参数不正确');$seen[$skuId]=true;
+            $skuQuery=\think\facade\Db::name('store_product_attr_value')->where('id',$skuId)->where('product_id',$id)->where('type',0)->where('unique',$unique);
+            $guard::query($skuQuery);$sku=(clone$skuQuery)->lock(true)->find();if(!is_array($sku))throw new AdminException('规格不存在');
+            $patch=[];
+            if($type===1){$patch=['brokerage'=>$guard::money($data['is_sub']?$item['brokerage']:0),'brokerage_two'=>$guard::money($data['is_sub']?$item['brokerage_two']:0)];
+                if(bccomp(bcadd($patch['brokerage'],$patch['brokerage_two'],2),$guard::money($sku['price']),2)>0)throw new AdminException('一二级返佣相加不能大于商品售价');
+            }elseif($type===2)$patch=['vip_price'=>$guard::money($data['is_vip']?$item['vip_price']:0)];
+            if($patch!==[]){$effective=[];foreach($patch as$field=>$value)if(!$sameDecimal($sku[$field],$value))$effective[$field]=$value;
+                if($effective!==[]){$changed=(clone$skuQuery)->update($effective);if(!is_int($changed)||$changed<0||$changed>1)throw new \crmeb\exceptions\AuthUnavailableException();}
+                $after=(clone$skuQuery)->find();
+                if(!is_array($after))throw new \crmeb\exceptions\AuthUnavailableException();foreach($patch as$field=>$value)if((string)$after[$field]!==$value)throw new \crmeb\exceptions\AuthUnavailableException();}
+            $matches=0;
+            foreach($attrResult['value']as$key=>$result)if(($result['unique']??null)===$unique){
+                $matches++;foreach($patch as$field=>$value)if(!array_key_exists($field,$result)||!$sameDecimal($result[$field],$value))$attrResult['value'][$key][$field]=$value;
+                if($type===2){$price=$guard::money($sku['price']);$vip=$patch['vip_price'];
+                    $proportion=bccomp($price,'0.00',2)===0?'0.00':bcmul(bcdiv($vip,$price,4),'100',2);
+                    if(!array_key_exists('vip_proportion',$result)||!$sameDecimal($result['vip_proportion'],$proportion))$attrResult['value'][$key]['vip_proportion']=$proportion;}
+            }
+            if($matches>1||($matches===0&&(int)$sku['is_show']!==0))throw new \crmeb\exceptions\AuthUnavailableException();
         }
-        if ($upProductData) $this->dao->update($id, $upProductData);
-        /** @var StoreProductAttrValueServices $storeProductAttrValueServices */
-        $storeProductAttrValueServices = app()->make(StoreProductAttrValueServices::class);
-        /** @var StoreProductAttrResultServices $storeProductAttrValueServices */
-        $storeProductAttrResultServices = app()->make(StoreProductAttrResultServices::class);
-        $attrResult = json_decode($storeProductAttrResultServices->get(['product_id' => $id, 'type' => 0])->toArray()['result'], true);
-        foreach ($data['attr_value'] as $item) {
-            $upAttrData = [];
-            if ($type == 1) {
-                $upAttrData = [
-                    'brokerage' => $data['is_sub'] ? $item['brokerage'] : 0,
-                    'brokerage_two' => $data['is_sub'] ? $item['brokerage_two'] : 0
-                ];
-            } elseif ($type == 2) {
-                $upAttrData = [
-                    'vip_price' => $data['is_vip'] ? $item['vip_price'] : 0
-                ];
-            }
-            if ($upAttrData) $storeProductAttrValueServices->update($item['id'], $upAttrData);
-            foreach ($attrResult['value'] as $key => $result) {
-                if (isset($result['unique'])) {
-                    if ($result['unique'] == $item['unique']) {
-                        if ($type == 1) {
-                            $attrResult['value'][$key]['brokerage'] = $data['is_sub'] ? $item['brokerage'] : 0;
-                            $attrResult['value'][$key]['brokerage_two'] = $data['is_sub'] ? $item['brokerage_two'] : 0;
-                        } elseif ($type == 2) {
-                            $attrResult['value'][$key]['vip_price'] = $data['is_vip'] ? $item['vip_price'] : 0;
-                            $attrResult['value'][$key]['vip_proportion'] = $data['is_vip'] ? bcmul(bcdiv($item['vip_price'], $item['price'], 4), 100, 2) : 0;
-                        }
-                    }
-                }
-            }
-            $storeProductAttrResultServices->update(['product_id' => $id, 'type' => 0], ['result' => json_encode($attrResult)]);
+        if($attrResult!==$originalResult){
+            $encoded=json_encode($attrResult,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+            $changed=(clone$query)->update(['result'=>$encoded]);if(!is_int($changed)||$changed<0||$changed>1)throw new \crmeb\exceptions\AuthUnavailableException();
+            $after=(clone$query)->value('result');
+            if(!is_string($after)||$after!==$encoded||json_decode($after,true,512,JSON_THROW_ON_ERROR)!==$attrResult)throw new \crmeb\exceptions\AuthUnavailableException();
+        }else{
+            $after=(clone$query)->value('result');
+            if(!is_string($after)||$after!==$rows[0]['result']||json_decode($after,true,512,JSON_THROW_ON_ERROR)!==$originalResult)throw new \crmeb\exceptions\AuthUnavailableException();
         }
         return true;
     }
-
     /**
      * 真实价格
      * @param $uid
@@ -2683,6 +2766,10 @@ class StoreProductServices extends BaseServices
      */
     public function realPrice($uid, $id, $unique)
     {
+        $catalog = app()->make(\app\services\marketplace\PublicCatalogServices::class);
+        $definition = $catalog->ordinaryDefinition((int)$id,(int)$uid);
+        $visible = array_column($definition['raw_values'],null,'unique');
+        if (!is_string($unique) || !isset($visible[$unique])) throw new ApiException('商品规格已失效');
         $isMember = $isVip = $levelPrice = $memberPrice = $realPrice = $price = 0;
         $levelDiscount = 100;
         if ($uid) {
@@ -2691,9 +2778,8 @@ class StoreProductServices extends BaseServices
                 $levelDiscount = app()->make(UserLevelServices::class)->getUerLevelInfoByUid($uid, 'discount');
             }
         }
-        $productIsVip = $this->dao->value(['id' => $id], 'is_vip');
-        $attrInfo = app()->make(StoreProductAttrValueServices::class)->get(['unique' => $unique, 'product_id' => $id, 'type' => 0], ['price', 'vip_price', 'ot_price']);
-        $attrInfo = $attrInfo->toArray();
+        $productIsVip = $definition['root']['is_vip'];
+        $attrInfo = $visible[$unique];
         $realPrice = $price = $attrInfo['price'];
         $levelPrice = bcmul($attrInfo['price'], bcdiv($levelDiscount, 100, 2), 2);
         $memberPrice = $attrInfo['vip_price'];
@@ -2759,6 +2845,10 @@ class StoreProductServices extends BaseServices
      */
     public function batchDelete($ids)
     {
+        return app()->make(\app\services\marketplace\product\LegacyProductWriteServices::class)->run($ids,fn()=>$this->legacyBatchDelete($ids));
+    }
+    private function legacyBatchDelete($ids)
+    {
         $passNum = 0;
         foreach ($ids as $id) {
             //删除商品检测是否有参与活动
@@ -2770,6 +2860,7 @@ class StoreProductServices extends BaseServices
                 app()->make(StoreProductCateServices::class)->update(['product_id' => $id], ['status' => 0]);
                 app()->make(StoreCartServices::class)->changeStatus($id, 0);
             } else {
+                \app\services\marketplace\product\LegacyProductWriteServices::skip((int)$id);
                 $passNum++;
             }
         }
@@ -2778,10 +2869,14 @@ class StoreProductServices extends BaseServices
 
     public function batchRecover($ids)
     {
+        return app()->make(\app\services\marketplace\product\LegacyProductWriteServices::class)->run($ids,fn()=>$this->legacyBatchRecover($ids));
+    }
+    private function legacyBatchRecover($ids)
+    {
         foreach ($ids as $id) {
             $data['is_del'] = 0;
             $this->dao->update($id, $data);
-            app()->make(StoreProductCateServices::class)->update(['product_id' => $id], ['status' => 1]);
+            app()->make(StoreProductCateServices::class)->update(['product_id' => $id], ['status' => \app\services\marketplace\product\LegacyProductWriteServices::categoryStatus($id)]);
         }
         return true;
     }
@@ -2817,6 +2912,58 @@ class StoreProductServices extends BaseServices
             $item['cate_name'] = $item['cateName'][0]['cate_name'];
             unset($item['cateName']);
         }
+        if ($where['ids'] == '') return $list;
+        // 将$list转换为以id为键的数组
+        $list = array_column($list, null, 'id');
+        $data = [];
+        // 遍历where中的ids，按顺序取出对应商品
+        foreach (explode(',', $where['ids']) as $id) {
+            if (isset($list[$id])) {
+                $data[] = $list[$id];
+            }
+        }
+        return $data;
+    }
+    /** Public-only aliases keep the shared admin/raw methods and their fields unchanged. */
+    public function getPublicCount(array $where)
+    {
+        return $this->dao->getPublicCount($where);
+    }
+    public function getPublicSearchList(array $where,int $page=0,int $limit=0,array $field=['*'],array $with=[])
+    {
+        return $this->dao->getPublicSearchList($where,$page,$limit,$field,$with);
+    }
+    /** Actual final display conversion for direct/recommend list producers. */
+    public function publicListDisplay(array $list):array
+    {
+        foreach($list as&$row){
+            if(isset($row['star'])&&is_array($row['star']))$row['star']=$row['star']?bcdiv((string)array_sum(array_column($row['star'],'product_score')),(string)count($row['star']),1):'5.0';
+            if(isset($row['label_list'])&&is_string($row['label_list']))$row['label_list']=$row['label_list']!==''?app()->make(StoreProductLabelServices::class)->labelListByIds(explode(',',$row['label_list'])):[];
+        }unset($row);
+        return $this->getActivityList($list);
+    }
+
+    public function getPublicThemeProduct($where)
+    {
+        $sort = $where['sort'] ? 'asc' : 'desc';
+        switch ($where['order']) {
+            case 0:
+                $order = 'sales ' . $sort;
+                break;
+            case 1:
+                $order = 'price ' . $sort;
+                break;
+            default:
+                $order = 'sort desc';
+                break;
+        }
+        $limit = $where['ids'] == '' ? (int)$where['limit'] : 1000;
+        $list = $this->dao->getPublicThemeProduct($where, $order, $limit);
+        foreach ($list as &$item) {
+            $item['cate_name'] = $item['cateName'][0]['cate_name'] ?? '';
+            unset($item['cateName']);
+        }
+        $list = app()->make(\app\services\marketplace\PublicCatalogServices::class)->listOutput($this->publicListDisplay($list));
         if ($where['ids'] == '') return $list;
         // 将$list转换为以id为键的数组
         $list = array_column($list, null, 'id');

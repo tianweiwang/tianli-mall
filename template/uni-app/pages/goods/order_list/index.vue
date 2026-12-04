@@ -34,10 +34,23 @@
 					<view class="num">{{ orderData.evaluated_count || 0 }}</view>
 				</view>
 			</view>
+			<view v-if="visibleCombinedOrders.length" class="combined-orders">
+				<view class="combined-title">跨店订单</view>
+				<navigator v-for="order in visibleCombinedOrders" :key="order.order_no" class="combined-order" :url="combinedOrderUrl(order.order_no)">
+					<view>
+						<view class="combined-number">{{ order.order_no }}</view>
+						<view class="combined-store-count">{{ order.stores.length }} 家店铺 · {{ combinedStateText(order.state) }}</view>
+					</view>
+					<view class="combined-amount">
+						<view class="font-color">¥{{ order.total_amount }}</view>
+						<view class="combined-store-count">查看详情 ›</view>
+					</view>
+				</navigator>
+			</view>
 			<view class="list">
-				<view class="item" v-for="(item, index) in orderList" :key="index">
+				<view class="item" v-for="(item, index) in orderList" :key="index" v-show="!combinedChildNumbers[item.order_id]">
 					<view @click="goOrderDetails(item.order_id)">
-						<view class="acea-row row-middle gift" v-if="item.is_gift == 1">
+						<view class="acea-row row-middle gift" v-if="!isSavedMarketplaceV1(item) && item.is_gift == 1">
 							<text class="iconfont icon-ic_gift2 mr-16"></text>
 							<view v-if="item.gift_uid === 0">礼物未赠送</view>
 							<view v-else-if="item.uid === uid">送给 {{ item.gift_user_info.gift_nickname }} 的礼物</view>
@@ -52,6 +65,7 @@
 								<view>{{ item._add_time }}</view>
 							</view>
 							<view v-if="item.is_cancel == 1" class="font-color">{{ $t(`已取消`) }}</view>
+							<view v-else-if="isSavedMarketplaceV1(item)" class="font-color">{{ rootOrderStatusText(item) }}</view>
 							<view v-else-if="item._status._type == 9" class="font-color">{{ $t(`线下付款,未支付`) }}</view>
 							<view v-else-if="item._status._type == 0" class="font-color">{{ $t(`待付款`) }}</view>
 							<view v-else-if="item._status._type == 1 && item.shipping_type == 1" class="font-color">
@@ -82,27 +96,38 @@
 						</view>
 						<view class="item-info acea-row row-between row-top" v-for="(items, indexCat) in item.cartInfo" :key="indexCat">
 							<view class="pictrue">
-								<easy-loadimage mode="widthFix" :image-src="items.productInfo.image"></easy-loadimage>
+								<easy-loadimage mode="widthFix" :image-src="publicImage(items.productInfo.image)"></easy-loadimage>
 								<!-- <image :src="items.productInfo.image"></image> -->
 							</view>
 							<view class="text row-between">
 								<text class="name line2">{{ items.productInfo.store_name }}</text>
 								<view class="money">
-									<template v-if="item.gift_uid !== uid">
+									<template v-if="isSavedMarketplaceV1(item) || item.gift_uid !== uid">
+										<view v-if="isSavedMarketplaceV1(item)">{{ $t(`￥`) }}{{ items.truePrice }}</view>
+										<template v-else>
 										<view v-if="items.productInfo.attrInfo">{{ $t(`￥`) }}{{ items.productInfo.attrInfo.price }}</view>
 										<view v-else>{{ $t(`￥`) }}{{ items.productInfo.price }}</view>
+										</template>
 									</template>
 									<view>x{{ items.cart_num }}</view>
-									<view v-if="items.refund_num && item._status._type != -2 && item.gift_uid !== uid" class="return">{{ items.refund_num }}{{ $t(`件退款中`) }}</view>
+									<view v-if="item.schema !== 2 && items.refund_num && item._status._type != -2 && (isSavedMarketplaceV1(item) || item.gift_uid !== uid)" class="return">{{ items.refund_num }}{{ $t(`件退款中`) }}</view>
 								</view>
 							</view>
 						</view>
-						<view class="totalPrice" v-show="item.gift_uid !== uid">
+						<view class="totalPrice" v-show="isSavedMarketplaceV1(item) || item.gift_uid !== uid">
 							{{ $t(`共`) }}{{ item.total_num || 0 }}{{ $t(`件商品，总金额`) }}
 							<text class="money">{{ $t(`￥`) }}{{ item.pay_price }}</text>
 						</view>
 					</view>
-					<view class="bottom acea-row row-right row-middle">
+					<view v-if="isSavedMarketplaceV1(item)" class="bottom acea-row row-between-wrapper saved-list-bottom">
+						<view class="saved-list-notes">
+							<text v-if="item.fulfillment_summary" class="saved-list-note">已发 {{ item.fulfillment_summary.shipped }} / 已收 {{ item.fulfillment_summary.received }} 件 · {{ item.fulfillment_summary.child_count }} 个包裹</text>
+							<text v-else class="saved-list-note">{{$t(`已保存订单，仅供查看`)}}</text>
+							<text v-if="item.schema === 2" class="saved-list-note">未发取消 {{ item.fulfillment_summary.cancelled_unshipped }} 件 · 已退件 {{ item.fulfillment_summary.returned_accepted }} 件 · 暂停发货 {{ item.aftersale.pending_cancel_quantity }} 件 · 待处理退件 {{ item.aftersale.pending_return_quantity }} 件</text>
+						</view>
+						<button class="bnt bg-color saved-list-details" @tap="goOrderDetails(item.order_id)">{{$t(`查看详情`)}}</button>
+					</view>
+					<view v-else class="bottom acea-row row-right row-middle">
 						<view class="bnt cancelBnt" v-if="(item._status._type == 0 || item._status._type == 9) && item.is_cancel == 0" @click="cancelOrder(index, item.order_id)">
 							{{ $t(`取消订单`) }}
 						</view>
@@ -126,7 +151,8 @@
 				<text class="loading iconfont icon-jiazai" :hidden="loading == false"></text>
 				{{ loadTitle }}
 			</view>
-			<view v-if="orderList.length == 0">
+			<view v-if="listError" class="saved-list-error" role="alert"><text>{{ listError }}</text><button class="saved-list-retry" :disabled="loading" @tap="getOrderList">重新加载</button></view>
+			<view v-if="!hasVisibleOrders && !listError">
 				<emptyPage v-if="!loading" :title="$t(`暂无订单`)"></emptyPage>
 				<view class="loadingicon acea-row row-center-wrapper">
 					<text class="loading iconfont icon-jiazai" :hidden="loading == false"></text>
@@ -140,7 +166,7 @@
 </template>
 
 <script>
-import { getOrderList, orderData, orderCancel, orderDel, orderPay } from '@/api/order.js';
+import { getOrderList, orderData, orderCancel, orderDel, orderPay, getCombinedOrders } from '@/api/order.js';
 import { openOrderSubscribe } from '@/utils/SubscribeMessage.js';
 import home from '@/components/home';
 import { toLogin } from '@/libs/login.js';
@@ -150,6 +176,9 @@ import authorize from '@/components/Authorize';
 // #endif
 import emptyPage from '@/components/emptyPage.vue';
 import colors from '@/mixins/color.js';
+import { readOrderFulfillment, rootOrderStatusText } from '@/utils/marketplace-fulfillment.js';
+import { HTTP_REQUEST_URL } from '@/config/app';
+const { publicMediaUrl } = require('@/utils/public-media.js');
 export default {
 	components: {
 		home,
@@ -165,6 +194,7 @@ export default {
 			loadend: false, //是否加载完毕
 			loadTitle: this.$t(`加载更多`), //提示语
 			orderList: [], //订单数组
+			combinedOrders: [],
 			orderData: {}, //订单详细统计
 			orderStatus: 9, //订单状态
 			page: 1,
@@ -173,17 +203,46 @@ export default {
 			pay_order_id: '',
 			totalPrice: '0',
 			initIn: false,
+			listError: '',
+			listRevision: 0,
 			isAuto: false, //没有授权的不会自动授权
 			isShowAuth: false, //是否隐藏授权
 			uid: 0
 		};
 	},
-	computed: mapGetters(['isLogin']),
+	computed: {
+		...mapGetters(['isLogin']),
+		visibleCombinedOrders() {
+			if (this.orderStatus == 9) return this.combinedOrders;
+			if (this.orderStatus == 0) return this.combinedOrders.filter((order) => order.state === 'pending');
+			return [];
+		},
+		combinedChildNumbers() {
+			const numbers = Object.create(null);
+			this.visibleCombinedOrders.forEach((order) => {
+				order.stores.forEach((store) => {
+					if (store.order_no) numbers[store.order_no] = true;
+				});
+			});
+			return numbers;
+		},
+		hasVisibleOrders() {
+			return this.visibleCombinedOrders.length > 0 || this.orderList.some((order) => !this.combinedChildNumbers[order.order_id]);
+		},
+	},
+	watch: {
+		'$store.state.app.uid'() {
+			this.clearSavedOrderList();
+			if (this.isLogin) { this.onLoadFun(); this.getOrderList(); this.loadCombinedOrders(); }
+		},
+		isLogin(value) { if (!value) this.clearSavedOrderList(); }
+	},
 	/**
 	 * 生命周期函数--监听页面加载
 	 */
 	onLoad: function (options) {
 		if (options.status) this.orderStatus = options.status;
+		// #ifdef MP-WEIXIN
 		let EnOptions = wx.getEnterOptionsSync();
 		if (EnOptions.scene == '1038' && EnOptions.referrerInfo.appId == 'wxef277996acc166c3' && this.initIn) {
 			// 代表从收银台小程序返回
@@ -201,8 +260,12 @@ export default {
 				}
 			}
 		}
+		// #endif
 	},
 	onShow() {
+		this.listRevision++;
+		this.loading = false;
+		this.listError = '';
 		if (this.isLogin) {
 			this.page = 1;
 			this.orderList = [];
@@ -211,11 +274,46 @@ export default {
 			this.onLoadFun();
 			this.getOrderList();
 			this.uid = this.$store.state.app.uid;
+			this.loadCombinedOrders();
 		} else {
 			toLogin();
 		}
 	},
 	methods: {
+		publicImage(value) {
+			// #ifdef MP
+			return publicMediaUrl(value, HTTP_REQUEST_URL);
+			// #endif
+			// #ifndef MP
+			return value;
+			// #endif
+		},
+		rootOrderStatusText,
+		combinedOrderUrl(number) {
+			return '/pages/goods/combined_checkout/index?order_no=' + encodeURIComponent(number);
+		},
+		combinedStateText(state) {
+			return { pending: '待支付', paid: '已支付', cancelled: '已取消' }[state] || '';
+		},
+		loadCombinedOrders() {
+			const uid = this.$store.state.app.uid;
+			getCombinedOrders().then(({ data }) => {
+				if (this.isLogin && this.$store.state.app.uid === uid) this.combinedOrders = data.list || [];
+			}).catch(() => {});
+		},
+		clearSavedOrderList() {
+			this.listRevision++;
+			this.orderList = [];
+			this.orderData = {};
+			this.combinedOrders = [];
+			this.page = 1;
+			this.loadend = false;
+			this.loading = false;
+			this.listError = '';
+		},
+		isSavedMarketplaceV1(row) {
+			return !!row && (row.marketplace_trade_version === 1 || row.marketplace_trade_version === '1');
+		},
 		onLoadFun() {
 			this.getOrderData();
 		},
@@ -247,7 +345,9 @@ export default {
 		 */
 		getOrderData: function () {
 			let that = this;
+			const actor = this.$store.state.app.uid;
 			orderData().then((res) => {
+				if (actor !== this.$store.state.app.uid || !this.isLogin) return;
 				that.$set(that, 'orderData', res.data);
 			});
 		},
@@ -256,6 +356,7 @@ export default {
 		 *
 		 */
 		cancelOrder: function (index, order_id) {
+			if (this.isSavedMarketplaceV1(this.orderList[index])) return;
 			let that = this;
 			if (!order_id)
 				return that.$util.Tips({
@@ -296,6 +397,7 @@ export default {
 		 *
 		 */
 		goPay: function (pay_price, order_id) {
+			if (this.isSavedMarketplaceV1(this.orderList.find(row => row.order_id === order_id))) return;
 			uni.navigateTo({
 				url: `/pages/goods/cashier/index?order_id=${order_id}&from_type=order`
 			});
@@ -304,6 +406,9 @@ export default {
 		 * 去订单详情
 		 */
 		goOrderDetails: function (order_id) {
+			if (this.isSavedMarketplaceV1(this.orderList.find(row => row.order_id === order_id))) {
+				return uni.navigateTo({url: '/pages/goods/order_details/index?order_id=' + encodeURIComponent(order_id)});
+			}
 			let that = this;
 			if (!order_id)
 				return that.$util.Tips({
@@ -335,6 +440,9 @@ export default {
 		 */
 		statusClick: function (status) {
 			if (status == this.orderStatus) return;
+			this.listRevision++;
+			this.loading = false;
+			this.listError = '';
 			this.orderStatus = status;
 			this.loadend = false;
 			this.page = 1;
@@ -350,13 +458,20 @@ export default {
 			if (that.loading) return;
 			that.loading = true;
 			that.loadTitle = that.$t(`加载更多`);
+			that.listError = '';
+			const revision = this.listRevision;
+			const actor = this.$store.state.app.uid;
 			getOrderList({
 				type: that.orderStatus,
 				page: that.page,
 				limit: that.limit
 			})
 				.then((res) => {
-					let list = res.data || [];
+					if (revision !== this.listRevision || actor !== this.$store.state.app.uid) return;
+					if (!this.isLogin) { this.clearSavedOrderList(); return; }
+					if (!Array.isArray(res.data)) throw new Error('订单列表资料不可用');
+					const list = res.data;
+					list.forEach(row => { if (readOrderFulfillment(row).kind === 'child') throw new Error('订单列表资料不可用'); });
 					let loadend = list.length < that.limit;
 					that.orderList = that.$util.SplitArray(list, that.orderList);
 					that.$set(that, 'orderList', that.orderList);
@@ -366,6 +481,8 @@ export default {
 					that.page = that.page + 1;
 				})
 				.catch((err) => {
+					if (revision !== this.listRevision || actor !== this.$store.state.app.uid) return;
+					that.listError = typeof err === 'string' ? err : (err && err.message || '订单读取失败，请重试');
 					that.loading = false;
 					that.loadTitle = that.$t(`加载更多`);
 				});
@@ -375,6 +492,7 @@ export default {
 		 * 删除订单
 		 */
 		delOrder: function (order_id, index) {
+			if (this.isSavedMarketplaceV1(this.orderList[index])) return;
 			let that = this;
 			uni.showModal({
 				title: that.$t(`删除订单`),
@@ -418,6 +536,9 @@ export default {
 </script>
 
 <style scoped lang="scss">
+.saved-list-error { padding: 30rpx; background: #fff4f4; color: #9b3232; overflow-wrap: anywhere; }
+.saved-list-error > text { display: block; }
+.saved-list-retry { display: flex; align-items: center; justify-content: center; box-sizing: border-box; max-width: 100%; min-height: 44px; margin: 16rpx 0 0; padding: 10px 16px; height: auto; font-size: 28rpx; line-height: 1.4; text-align: center; white-space: normal; }
 .my-order .header {
 	height: 260rpx;
 	padding: 0 30rpx;
@@ -596,6 +717,17 @@ export default {
 	margin-left: 17rpx;
 }
 
+.my-order .list .item .bottom.saved-list-bottom {
+	height: auto; min-height: 107rpx; padding: 20rpx 30rpx; flex-wrap: nowrap;
+}
+.saved-list-notes { flex: 1; min-width: 0; }
+.saved-list-note { display: block; color: #666; font-size: 24rpx; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; }
+.my-order .list .item .bottom .saved-list-details {
+	box-sizing: border-box; padding: 0; margin: 0 0 0 16rpx; flex-shrink: 0; white-space: nowrap;
+	display: flex; align-items: center; justify-content: center;
+}
+.saved-list-details::after { border: 0; }
+
 .noCart {
 	margin-top: 171rpx;
 	padding-top: 0.1rpx;
@@ -617,4 +749,12 @@ export default {
 	margin-top: 10rpx;
 	font-size: 24rpx;
 }
+
+.combined-orders { margin: 20rpx 24rpx; padding: 20rpx 24rpx; border-radius: 16rpx; background: #fff; }
+.combined-title { font-size: 30rpx; font-weight: 600; }
+.combined-order { display: flex; justify-content: space-between; align-items: center; gap: 16rpx; padding: 20rpx 0; border-bottom: 1rpx solid #eee; color: #282828; }
+.combined-order:last-child { padding-bottom: 0; border-bottom: 0; }
+.combined-number { font-size: 27rpx; overflow-wrap: anywhere; }
+.combined-store-count { font-size: 24rpx; color: #666; }
+.combined-amount { flex-shrink: 0; text-align: right; }
 </style>

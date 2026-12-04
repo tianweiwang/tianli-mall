@@ -9,16 +9,42 @@
 // +----------------------------------------------------------------------
 
 import request from "@/utils/request.js";
+// #ifdef MP
+import { HTTP_REQUEST_URL } from '@/config/app';
+const normalizePublicMedia = require('@/utils/public-media');
+const publicProductMedia = response => ({ ...response, data: normalizePublicMedia(response.data, HTTP_REQUEST_URL) });
+const publicCategoryMedia = category => {
+	const result = { ...category };
+	['pic', 'big_pic'].forEach(key => {
+		if (Object.prototype.hasOwnProperty.call(result, key)) {
+			result[key] = normalizePublicMedia.publicMediaUrl(result[key], HTTP_REQUEST_URL);
+		}
+	});
+	if (Array.isArray(result.children)) result.children = result.children.map(publicCategoryMedia);
+	return result;
+};
+// #endif
+
+/** Public marketplace shop identity, distinct from pickup store_list. */
+export function getMarketplaceStore(merId) {
+    return request.get('marketplace/stores/' + merId, {}, { noAuth: true });
+}
 
 /**
  * 获取产品详情
  * @param int id
- * 
+ *
  */
 export function getProductDetail(id) {
-	return request.get('product/detail/' + id, {}, {
+	const response = request.get('product/detail/' + id, {}, {
 		noAuth: true
 	});
+	// #ifdef MP
+	return response.then(publicProductMedia);
+	// #endif
+	// #ifndef MP
+	return response;
+	// #endif
 }
 
 /**
@@ -50,7 +76,7 @@ export function getProductCode(id) {
 export function collectAdd(id, category) {
 	return request.post('collect/add', {
 		id: id,
-		'product': category === undefined ? 'product' : category
+		category: category === undefined ? 'product' : category
 	});
 }
 
@@ -68,7 +94,7 @@ export function collectDel(id, category) {
 
 /**
  * 购车添加
- * 
+ *
  */
 export function postCartAdd(data) {
 	return request.post('cart/add', data);
@@ -76,12 +102,18 @@ export function postCartAdd(data) {
 
 /**
  * 获取分类列表
- * 
+ *
  */
 export function getCategoryList() {
-	return request.get('category', {}, {
+	const response = request.get('category', {}, {
 		noAuth: true
 	});
+	// #ifdef MP
+	return response.then(result => ({ ...result, data: result.data.map(publicCategoryMedia) }));
+	// #endif
+	// #ifndef MP
+	return response;
+	// #endif
 }
 
 /**
@@ -89,16 +121,22 @@ export function getCategoryList() {
  * @param object data
  */
 export function getProductslist(data) {
-	return request.get('products', data, {
+	const response = request.get('products', data, {
 		noAuth: true
 	});
+	// #ifdef MP
+	return response.then(publicProductMedia);
+	// #endif
+	// #ifndef MP
+	return response;
+	// #endif
 }
 
 
 
 /**
  * 获取推荐产品
- * 
+ *
  */
 export function getProductHot(page, limit) {
 	return request.get("product/hot", {
@@ -110,9 +148,9 @@ export function getProductHot(page, limit) {
 }
 /**
  * 批量收藏
- * 
+ *
  * @param object id  产品编号 join(',') 切割成字符串
- * @param string category 
+ * @param string category
  */
 export function collectAll(id, category) {
 	return request.post('collect/all', {
@@ -123,8 +161,8 @@ export function collectAll(id, category) {
 
 /**
  * 首页产品的轮播图和产品信息
- * @param int type 
- * 
+ * @param int type
+ *
  */
 export function getGroomList(type, data) {
 	return request.get('groom/list/' + type, data, {
@@ -144,7 +182,7 @@ export function getCollectUserList(data) {
  * 获取产品评论
  * @param int id
  * @param object data
- * 
+ *
  */
 export function getReplyList(id, data) {
 	return request.get('reply/list/' + id, data, {noAuth: true})
@@ -155,12 +193,12 @@ export function getReplyList(id, data) {
  * @param int id
  */
 export function getReplyConfig(id) {
-	return request.get('reply/config/' + id);
+	return request.get('reply/config/' + id, {}, {noAuth: true});
 }
 
 /**
  * 获取搜索关键字获取
- * 
+ *
  */
 export function getSearchKeyword() {
 	return request.get('search/keyword', {}, {
@@ -179,7 +217,7 @@ export function storeListApi(data) {
 /**
  * 套餐列表
  * @param int id
- * 
+ *
  */
 export function storeDiscountsList(id) {
 	return request.get('store_discounts/list/' + id, {}, {
@@ -189,14 +227,14 @@ export function storeDiscountsList(id) {
 
 /**
  * 购车添加、减少、修改
- * 
+ *
  */
 export function postCartNum(data) {
 	return request.post('v2/set_cart_num', data);
 }
 /**
  * 代理商申请
- * 
+ *
  */
 export function create(data) {
 	return request.post(`agent/apply/${data.id}`, data);
@@ -244,7 +282,13 @@ export function getHistoryData() {
  * @returns {*}
  */
 export function getAttr(id, type) {
-	return request.get("v2/get_attr/" + id + "/" + type);
+	const response = request.get("v2/get_attr/" + id + "/" + type);
+	// #ifdef MP
+	return response.then(publicProductMedia);
+	// #endif
+	// #ifndef MP
+	return response;
+	// #endif
 }
 /**
  * 获取首页商品列表（所有活动的）
@@ -273,7 +317,7 @@ export function getVisitList(data) {
 }
 
 /**
- * 获取浏览记录列表-删除 
+ * 获取浏览记录列表-删除
  * @param object data
  */
 export function deleteVisitList(data) {
@@ -291,7 +335,7 @@ export function userSpreadInfo() {
 /**
  * 分销员申请
  * @param data
- * 
+ *
  */
 export function spreadCreateApi(id, data) {
 	return request.post(`user/spread/apply/${id}`, data);
@@ -299,7 +343,7 @@ export function spreadCreateApi(id, data) {
 
 /**
  * 到手价获取
- * 
+ *
  */
 export function realPrice(id, unique) {
 	return request.get(`product/real_price/${id}/${unique}`, {}, {

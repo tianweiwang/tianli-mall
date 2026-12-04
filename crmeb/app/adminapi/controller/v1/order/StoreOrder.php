@@ -26,6 +26,7 @@ use app\services\order\{StoreOrderCartInfoServices,
     StoreOrderServices
 };
 use app\services\pay\OrderOfflineServices;
+use app\services\marketplace\order\MarketplaceTradePolicy;
 use app\services\shipping\ExpressServices;
 use app\services\system\store\SystemStoreServices;
 use app\services\user\UserServices;
@@ -86,12 +87,7 @@ class StoreOrder extends AuthController
             ['order', ''],
             ['field_key', ''],
         ]);
-        $where['is_system_del'] = 0;
-        $where['pid'] = 0;
-        if ($where['status'] == 1) $where = $where + ['shipping_type' => 1];
-        return app('json')->success($this->services->getOrderList($where, ['*'], ['split' => function ($query) {
-            $query->field('id,pid');
-        }, 'pink', 'invoice', 'division']));
+        return app('json')->success($this->services->readPlatformOrderPage((int)$this->request->adminId(),$where));
     }
 
     /**
@@ -207,6 +203,7 @@ class StoreOrder extends AuthController
             ['ids', []],
         ], true);
         if (!count($ids)) return app('json')->fail('请选择需要删除的订单');
+        $this->services->assertLegacyOrderSelection(['ids'=>$ids]);
         if ($this->services->getOrderIdsCount($ids))
             return app('json')->fail('您选择的的订单存在用户未删除的订单');
         if ($this->services->batchUpdate($ids, ['is_system_del' => 1]))
@@ -224,6 +221,7 @@ class StoreOrder extends AuthController
     {
         if (!$id || !($orderInfo = $this->services->get($id)))
             return app('json')->fail('订单不存在');
+        MarketplaceTradePolicy::assertLegacyOrder($orderInfo->getData());
         if (!$orderInfo->is_del)
             return app('json')->fail('您选择的的订单存在用户未删除的订单');
         $orderInfo->is_system_del = 1;
@@ -412,6 +410,7 @@ class StoreOrder extends AuthController
         $order = $this->services->get($id);
         if (!$order)
             return app('json')->fail('订单不存在');
+        MarketplaceTradePolicy::assertLegacyOrder($order->getData());
         if ($order['status'] == 2)
             return app('json')->fail('不能重复收货');
         if ($order['paid'] == 1 && $order['status'] == 1)
@@ -551,54 +550,12 @@ class StoreOrder extends AuthController
      */
     public function order_info($id)
     {
-        if (!$id || !($orderInfo = $this->services->get($id, [], ['refund', 'invoice']))) {
-            return app('json')->fail('订单不存在');
-        }
-        /** @var UserServices $services */
-        $services = app()->make(UserServices::class);
-        $userInfo = $services->get($orderInfo['uid']);
-        if (!$userInfo) return app('json')->fail('用户信息不存在');
-        $userInfo = $userInfo->hidden(['pwd', 'add_ip', 'last_ip', 'login_type']);
-        $userInfo['spread_name'] = '无';
-        if ($userInfo['spread_uid']) {
-            $spreadName = $services->value(['uid' => $userInfo['spread_uid']], 'nickname');
-            if ($spreadName) {
-                $userInfo['spread_name'] = $spreadName;
-            } else {
-                $userInfo['spread_uid'] = '';
-            }
-        } else {
-            $userInfo['spread_uid'] = '';
-        }
-
-        $orderInfo = $this->services->tidyOrder($orderInfo->toArray(), true, true);
-        //核算优惠金额
-        $vipTruePrice = $levelPrice = $memberPrice = 0;
-        foreach ($orderInfo['cartInfo'] as $cart) {
-            $vipTruePrice = bcadd((string)$vipTruePrice, (string)$cart['vip_sum_truePrice'], 2);
-            if ($cart['price_type'] == 'member') $memberPrice = bcadd((string)$memberPrice, (string)$cart['vip_sum_truePrice'], 2);
-            if ($cart['price_type'] == 'level') $levelPrice = bcadd((string)$levelPrice, (string)$cart['vip_sum_truePrice'], 2);
-        }
-        $orderInfo['vip_true_price'] = $vipTruePrice;
-        $orderInfo['levelPrice'] = $levelPrice;
-        $orderInfo['memberPrice'] = $memberPrice;
-        $orderInfo['total_price'] = bcadd($orderInfo['total_price'], $orderInfo['vip_true_price'], 2);
-        if ($orderInfo['store_id'] && $orderInfo['shipping_type'] == 2) {
-            /** @var  $storeServices */
-            $storeServices = app()->make(SystemStoreServices::class);
-            $orderInfo['_store_name'] = $storeServices->value(['id' => $orderInfo['store_id']], 'name');
-        } else
-            $orderInfo['_store_name'] = '';
-        $orderInfo['spread_name'] = $services->value(['uid' => $orderInfo['spread_uid']], 'nickname') ?? '无';
-        $orderInfo['_info'] = app()->make(StoreOrderCartInfoServices::class)->getOrderCartInfo((int)$orderInfo['id']);
-        $cart_num = 0;
-        $refund_num = array_sum(array_column($orderInfo['refund'], 'refund_num'));
-        foreach ($orderInfo['_info'] as $items) {
-            $cart_num += $items['cart_info']['cart_num'];
-        }
-        $orderInfo['is_all_refund'] = $refund_num == $cart_num;
-        $userInfo = $userInfo->toArray();
-        return app('json')->success(compact('orderInfo', 'userInfo'));
+        if(!$id)return app('json')->fail('订单不存在');
+        $data=$this->services->readPlatformOrderDetail((int)$this->request->adminId(),$id,
+            $this->request->get('fulfillment_page',1,''),$this->request->get('fulfillment_limit',20,''));
+        if($data===null)return app('json')->fail('订单不存在');
+        if($data===false)return app('json')->fail('用户信息不存在');
+        return app('json')->success($data);
     }
 
     /**
@@ -672,6 +629,12 @@ class StoreOrder extends AuthController
     {
         if (!$id || !($orderInfo = $this->services->get($id)))
             return app('json')->fail('订单不存在');
+        MarketplaceTradePolicy::assertLegacyOrder($orderInfo->getData());
+        if ($orderInfo['pid'] > 0) {
+            $actualParent = $this->services->get($orderInfo['pid'], ['*']);
+            if (!$actualParent) return app('json')->fail('订单不存在');
+            MarketplaceTradePolicy::assertLegacyOrder($actualParent->getData());
+        }
         [$refund_reason] = $this->request->postMore([['refund_reason', '']], true);
         if (!$refund_reason) {
             return app('json')->fail('拒绝理由不能为空');
@@ -915,6 +878,8 @@ class StoreOrder extends AuthController
             return app('json')->fail('文件格式不正确，请上传xls或xlsx格式的文件！');
         }
         $expressData = app()->make(FileService::class)->readExcel($file, 'express', 2, ucfirst($suffix));
+        // Every actual target is checked before any job is dispatched; an empty import remains a no-op.
+        if($expressData)$this->services->assertLegacyOrderSelection(['ids'=>array_column($expressData,'id')]);
         foreach ($expressData as $item) {
             OrderExpressJob::dispatch([$item]);
         }

@@ -27,7 +27,7 @@
           </view>
           <view class="money font-color">
             <view class="acea-row row-middle">
-              {{ $t(`到手价`) }}
+              {{ salePriceOnly ? $t(`售价`) : $t(`到手价`) }}
               <baseMoney
                 class="mr-12"
                 :money="attr.productSelect.price"
@@ -87,7 +87,7 @@
             </view>
           </view>
         </view>
-        <view class="cart acea-row row-between-wrapper" v-if="!is_virtual">
+        <view class="cart acea-row row-between-wrapper" v-if="!is_virtual && !merchantPaused">
           <view class="title">{{ $t(`数量`) }}</view>
           <view class="carnum acea-row row-left">
             <text class="stock" v-if="limitNum && !type"
@@ -159,7 +159,7 @@
       <view
         class="joinBnt bg-color"
         v-if="
-          iSbnt &&
+          iSbnt && hasSelectedSku &&
           attr.productSelect.product_stock > 0 &&
           attr.productSelect.quota > 0
         "
@@ -168,24 +168,28 @@
         {{ $t(`我要参团`) }}
       </view>
       <view
-        class="joinBnt on"
+        class="stock-status" role="status" aria-live="polite"
         v-else-if="
+          (iSbnt && !hasSelectedSku) ||
           (iSbnt && attr.productSelect.quota <= 0) ||
           (iSbnt && attr.productSelect.product_stock <= 0)
         "
       >
-        {{ $t(`已售罄`) }}
+        {{ hasSelectedSku ? $t(`已售罄`) : $t(`请选择有效规格`) }}
+      </view>
+      <view v-if="merchantPaused" class="stock-status" role="status" aria-live="polite">
+        {{ $t(`店铺暂不接单`) }}
       </view>
       <view
         class="joinBnt bg-color"
-        v-if="iScart && attr.productSelect.stock"
+        v-else-if="iScart && hasSelectedSku && attr.productSelect.stock"
         @click="goCat"
         >{{ $t(`确定`) }}</view
       >
       <view
-        class="joinBnt on"
-        v-else-if="iScart && !attr.productSelect.stock"
-        >{{ $t(`已售罄`) }}</view
+        class="stock-status" role="status" aria-live="polite"
+        v-else-if="iScart && (!hasSelectedSku || !attr.productSelect.stock)"
+        >{{ hasSelectedSku ? $t(`已售罄`) : $t(`请选择有效规格`) }}</view
       >
     </view>
     <view
@@ -203,6 +207,8 @@ import colors from "@/mixins/color";
 export default {
   mixins: [colors],
   props: {
+    salePriceOnly: Boolean,
+    merchantPaused: Boolean,
     attr: {
       type: Object,
       default: () => {},
@@ -253,6 +259,11 @@ export default {
       bottomVal: "",
     };
   },
+  computed: {
+    hasSelectedSku() {
+      return /^[A-Za-z0-9]{8}$/.test((this.attr.productSelect || {}).unique || '');
+    },
+  },
   mounted() {},
   methods: {
     inputBindFocus(e) {
@@ -271,6 +282,7 @@ export default {
       });
     },
     goCat: function () {
+      if (this.merchantPaused || !this.hasSelectedSku) return;
       this.$emit("goCat");
     },
     /**
@@ -559,4 +571,5 @@ export default {
   background-color: #bbb;
   color: #fff;
 }
+.stock-status { padding: 20rpx 0; text-align: center; font-size: 28rpx; }
 </style>

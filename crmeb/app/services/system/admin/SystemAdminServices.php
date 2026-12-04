@@ -19,13 +19,20 @@ use app\services\product\product\StoreProductServices;
 use app\services\system\log\SystemFileServices;
 use app\services\user\UserExtractServices;
 use crmeb\exceptions\AdminException;
+use crmeb\exceptions\AuthSessionException;
+use crmeb\exceptions\AuthUnavailableException;
 use app\dao\system\admin\SystemAdminDao;
 use app\services\system\SystemMenusServices;
 use app\services\other\CacheServices;
 use crmeb\services\CacheService;
+use crmeb\services\auth\AuthSessionStore;
+use crmeb\services\auth\AuthTokenV2;
+use crmeb\services\auth\CredentialStamp;
+use crmeb\services\auth\AccountChangeGuard;
 use crmeb\services\FormBuilder;
 use crmeb\services\workerman\ChannelService;
 use think\facade\Config;
+use think\facade\Db;
 use think\facade\Event;
 use think\Model;
 
@@ -80,6 +87,46 @@ class SystemAdminServices extends BaseServices
     }
 
     /**
+     * Read credential state without the legacy verifyLogin statistics write.
+     * Only the main v2 login uses this helper; public verifyLogin is unchanged.
+     */
+    private function readLoginCredentials(string $account, string $password)
+    {
+        try {
+            $adminInfo = $this->dao->accountByAdmin($account);
+        } catch (\Throwable $error) {
+            throw new AuthUnavailableException();
+        }
+        if (!$adminInfo || !password_verify($password, (string)$adminInfo->pwd)) {
+            return false;
+        }
+
+        return $adminInfo;
+    }
+
+    /** Use the actual DAO match instead of guessing its database collation. */
+    public function loginFailureIdentity(string $account): string
+    {
+        try {
+            $adminInfo = $this->dao->accountByAdmin($account);
+            if ($adminInfo) {
+                $id = (string)$adminInfo->getData('id');
+                $storedAccount = $adminInfo->getData('account');
+                if (preg_match('/^[1-9][0-9]{0,18}$/D', $id) !== 1 || !is_string($storedAccount)) {
+                    throw new \RuntimeException();
+                }
+                $identity = ['kind' => 'known', 'id' => $id, 'account' => $storedAccount];
+            } else {
+                // Login's existing alphaDash scene has already accepted input.
+                $identity = ['kind' => 'missing', 'account' => strtolower($account)];
+            }
+            return json_encode($identity, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        } catch (\Throwable $error) {
+            throw new AuthUnavailableException();
+        }
+    }
+
+    /**
      * 文件管理员登陆
      * @param string $account
      * @param string $password
@@ -120,9 +167,59 @@ class SystemAdminServices extends BaseServices
      */
     public function login(string $account, string $password, string $type, string $key = '')
     {
-        $adminInfo = $this->verifyLogin($account, $password);
+        // Validate deployment configuration and the bounded, independent Redis
+        // connection before credential queries, statistics, menus or caches.
+        $store = AuthSessionStore::fromConfig();
+        $tokens = new AuthTokenV2($store);
+        if ($type !== 'admin') {
+            throw new AuthSessionException();
+        }
+        $adminInfo = $this->readLoginCredentials($account, $password);
         if (!$adminInfo) return false;
-        $tokenInfo = $this->createToken($adminInfo->id, $type, $adminInfo->pwd);
+        if ((int)$adminInfo->status !== 1) {
+            // Retain the existing disabled-credential login response.
+            throw new AdminException('您已被禁止登录');
+        }
+        if ((int)$adminInfo->is_del !== 0) {
+            return false;
+        }
+        $id = (string)$adminInfo->id;
+        $validatedDigest = (string)$adminInfo->pwd;
+        $version = $store->initAccount('adminapi', $id);
+
+        // Never pair an earlier password_verify result with a newer digest.
+        // A change after this read is rejected by createSession's version CAS
+        // once all credential/state writers use the Task 6 change guard.
+        try {
+            $current = $this->dao->get($id);
+        } catch (\Throwable $error) {
+            throw new AuthUnavailableException();
+        }
+        if (!$current || !$current->id || (int)$current->status !== 1
+            || (int)$current->is_del !== 0
+            || !hash_equals($validatedDigest, (string)$current->pwd)) {
+            throw new AuthSessionException();
+        }
+        $adminInfo = $current;
+        $tokenInfo = $tokens->issue('adminapi', $id, $version,
+            CredentialStamp::for('adminapi', $id, $validatedDigest));
+
+        // Persist only statistics after the session write has been confirmed.
+        // Do not save the earlier model and overwrite concurrent account data.
+        try {
+            $updated = Db::name('system_admin')->where('id', $id)->update([
+                'last_time' => time(),
+                'last_ip' => app('request')->ip(),
+                'login_count' => Db::raw('login_count + 1'),
+            ]);
+        } catch (\Throwable $error) {
+            // An acknowledged session may remain, but an unacknowledged login
+            // never returns its token or retries/compensates the dependency.
+            throw new AuthUnavailableException();
+        }
+        if ($updated !== 1) {
+            throw new AuthSessionException();
+        }
         /** @var SystemMenusServices $services */
         $services = app()->make(SystemMenusServices::class);
         [$menus, $uniqueAuth] = $services->getMenusList($adminInfo->roles, (int)$adminInfo['level']);
@@ -143,7 +240,7 @@ class SystemAdminServices extends BaseServices
 
         return [
             'token' => $tokenInfo['token'],
-            'expires_time' => $tokenInfo['params']['exp'],
+            'expires_time' => $tokenInfo['exp'],
             'menus' => $menus,
             'unique_auth' => $uniqueAuth,
             'user_info' => [
@@ -194,9 +291,6 @@ class SystemAdminServices extends BaseServices
         } catch (\ReflectionException $e) {
         }
 
-        if (CacheService::get('login_captcha', 1) > 1) {
-            $data['login_captcha'] = 1;
-        }
         return $data;
     }
 
@@ -215,6 +309,7 @@ class SystemAdminServices extends BaseServices
         $service = app()->make(SystemRoleServices::class);
         $allRole = $service->getRoleArray();
         foreach ($list as &$item) {
+            unset($item['pwd']);
             if ($item['roles']) {
                 $roles = [];
                 foreach ($item['roles'] as $id) {
@@ -336,44 +431,53 @@ class SystemAdminServices extends BaseServices
      */
     public function save(int $id, array $data)
     {
-        if (!$adminInfo = $this->dao->get($id)) {
-            throw new AdminException('管理员不存在');
+        $adminInfo = $this->adminForWrite($id);
+        if (!array_key_exists('status', $data) || !in_array($data['status'], [0, 1, '0', '1'], true)) {
+            throw new AdminException('参数错误');
         }
-        if ($adminInfo->is_del) {
-            throw new AdminException('管理员已经删除');
-        }
-        //修改密码
-        if ($data['pwd']) {
-
-            if (!$data['conf_pwd']) {
+        $changes = [];
+        if (!empty($data['pwd'])) {
+            if (empty($data['conf_pwd'])) {
                 throw new AdminException('请输入确认密码');
             }
-
             if ($data['conf_pwd'] != $data['pwd']) {
                 throw new AdminException('两次输入的密码不一致');
             }
-
             if (strlen(trim($data['pwd'])) < 6 || strlen(trim($data['pwd'])) > 32) {
                 throw new AdminException('账号密码必须是在6到32位之间');
             }
-
-            $adminInfo->pwd = $this->passwordHash($data['pwd']);
+            $digest = $this->passwordHash($data['pwd']);
+            if (!is_string($digest) || $digest === '') {
+                throw new AdminException('密码处理失败');
+            }
+            if (!hash_equals((string)$adminInfo['pwd'], $digest)) {
+                $changes['pwd'] = $digest;
+            }
         }
-        //修改账号
-        if (isset($data['account']) && $data['account'] != $adminInfo->account && $this->dao->isAccountUsable($data['account'], $id)) {
+        if (isset($data['account']) && $data['account'] != $adminInfo->account
+            && $this->dao->isAccountUsable($data['account'], $id)) {
             throw new AdminException('管理员账号已存在');
         }
-        if (isset($data['roles'])) {
-            $adminInfo->roles = implode(',', $data['roles']);
+        foreach (['account', 'real_name'] as $field) {
+            if (isset($data[$field])) { $changes[$field] = $data[$field]; }
         }
-        $adminInfo->real_name = $data['real_name'] ?? $adminInfo->real_name;
-        $adminInfo->account = $data['account'] ?? $adminInfo->account;
-        $adminInfo->status = $data['status'];
-        if ($adminInfo->save()) {
+        if (isset($data['roles'])) { $changes['roles'] = implode(',', $data['roles']); }
+        if ((int)$adminInfo['status'] !== (int)$data['status']) {
+            $changes['status'] = (int)$data['status'];
+        }
+        // Unchanged sensitive fields are omitted from a profile-only save.
+        $change = function () use ($id, $changes) {
+            $current = $this->adminForWrite($id);
+            if (isset($changes['account']) && $changes['account'] != $current->account
+                && $this->dao->isAccountUsable($changes['account'], $id)) {
+                throw new AdminException('管理员账号已存在');
+            }
+            foreach ($changes as $field => $value) { $current->$field = $value; }
+            if ($current->save() === false) { throw new AdminException('修改失败'); }
             return true;
-        } else {
-            return false;
-        }
+        };
+        return isset($changes['pwd']) || isset($changes['status'])
+            ? AccountChangeGuard::run('adminapi', (string)$id, $change) : $change();
     }
 
     /**
@@ -384,33 +488,107 @@ class SystemAdminServices extends BaseServices
      */
     public function updateAdmin(int $id, array $data)
     {
-        $adminInfo = $this->dao->get($id);
-        if (!$adminInfo)
-            throw new AdminException('管理员信息未查到');
-        if ($adminInfo->is_del) {
-            throw new AdminException('管理员已经删除');
+        $adminInfo = $this->adminForWrite($id, '管理员信息未查到');
+        if (!$data['real_name']) { throw new AdminException('管理员姓名不能为空'); }
+        $changes = ['real_name' => $data['real_name'], 'head_pic' => $data['head_pic']];
+        $oldDigest = (string)$adminInfo['pwd'];
+        if (!empty($data['pwd'])) {
+            if (!password_verify($data['pwd'], $oldDigest)) { throw new AdminException('原始密码错误'); }
+            if (empty($data['new_pwd'])) { throw new AdminException('请输入新密码'); }
+            if (empty($data['conf_pwd'])) { throw new AdminException('请输入确认密码'); }
+            if ($data['new_pwd'] != $data['conf_pwd']) { throw new AdminException('两次输入的密码不一致'); }
+            $digest = $this->passwordHash($data['new_pwd']);
+            if (!is_string($digest) || $digest === '') { throw new AdminException('密码处理失败'); }
+            if (!hash_equals($oldDigest, $digest)) { $changes['pwd'] = $digest; }
         }
-        if (!$data['real_name'])
-            throw new AdminException('管理员姓名不能为空');
-        if ($data['pwd']) {
-            if (!password_verify($data['pwd'], $adminInfo['pwd']))
+        $change = function () use ($id, $data, $changes, $oldDigest) {
+            $current = $this->adminForWrite($id, '管理员信息未查到');
+            if (isset($changes['pwd']) && (!hash_equals($oldDigest, (string)$current['pwd'])
+                || !password_verify($data['pwd'], (string)$current['pwd']))) {
                 throw new AdminException('原始密码错误');
-            if (!$data['new_pwd'])
-                throw new AdminException('请输入新密码');
-            if (!$data['conf_pwd'])
-                throw new AdminException('请输入确认密码');
-            if ($data['new_pwd'] != $data['conf_pwd'])
-                throw new AdminException('两次输入的密码不一致');
-            $adminInfo->pwd = $this->passwordHash($data['new_pwd']);
-        }
-
-        $adminInfo->real_name = $data['real_name'];
-        $adminInfo->head_pic = $data['head_pic'];
-        if ($adminInfo->save()) {
-            CacheService::clear();
+            }
+            foreach ($changes as $field => $value) { $current->$field = $value; }
+            if ($current->save() === false) { throw new AdminException('修改失败'); }
             return true;
-        } else {
-            return false;
+        };
+        $result = isset($changes['pwd']) ? AccountChangeGuard::run('adminapi', (string)$id, $change) : $change();
+        // Keep the existing cache clear after the actual business commit and
+        // successful Guard completion. It is not evidence of an SQL commit.
+        CacheService::clear();
+        return $result;
+    }
+
+    /** Get a fresh model for a named writer; never save the validation model. */
+    private function adminForWrite(int $id, string $missing = '管理员不存在')
+    {
+        $adminInfo = $this->dao->get($id);
+        if (!$adminInfo) { throw new AdminException($missing); }
+        if ($adminInfo->is_del) { throw new AdminException('管理员已经删除'); }
+        return $adminInfo;
+    }
+
+    /** Preserve inherited DAO semantics while owning existing-subject writes. */
+    public function update($id, array $data, ?string $key = null)
+    {
+        if (array_intersect(['pwd', 'status', 'is_del'], array_keys($data)) === []) {
+            return $this->dao->update($id, $data, $key);
+        }
+        $this->assertAdminChangeData($data);
+        $where = is_array($id) ? $id : [is_null($key) ? 'id' : $key => $id];
+        if ($where === []) { throw new AdminException('参数错误'); }
+        $ids = array_values(array_unique(array_map('strval', $this->dao->getColumn($where, 'id'))));
+        if ($ids === []) {
+            if (!is_array($id)) { throw new AdminException('管理员不存在'); }
+            // Model::update returns a Model even for no matching rows. Integer
+            // empty IN becomes IN(''), so use the impossible NOT NULL pk test.
+            return $this->dao->update([['id', '=', null]], $data);
+        }
+        return AccountChangeGuard::runMany('adminapi', $ids, function () use ($ids, $data) {
+            $result = $this->dao->update([['id', 'in', $ids]], $data);
+            if ($result === false) { throw new AdminException('修改失败'); }
+            // The ORM returns a Model and ignores save's bool; verify the exact
+            // submitted fields instead of interpreting its truthiness/row count.
+            foreach ($ids as $subjectId) {
+                $row = $this->dao->get($subjectId);
+                if (!$row) { throw new AdminException('修改失败'); }
+                $stored = $row->getData();
+                foreach ($data as $field => $value) {
+                    if (!array_key_exists($field, $stored)
+                        || ($value === null ? $stored[$field] !== null : (string)$stored[$field] !== (string)$value)) {
+                        throw new AdminException('修改失败');
+                    }
+                }
+            }
+            return $result;
+        });
+    }
+
+    /** Physical deletion remains scoped to the original frozen DAO predicate. */
+    public function delete($id, ?string $key = null)
+    {
+        $where = is_array($id) ? $id : [is_null($key) ? 'id' : $key => $id];
+        if ($where === []) { throw new AdminException('参数错误'); }
+        $ids = array_values(array_unique(array_map('strval', $this->dao->getColumn($where, 'id'))));
+        if ($ids === []) { return 0; }
+        return AccountChangeGuard::runMany('adminapi', $ids, function () use ($ids) {
+            $result = $this->dao->delete([['id', 'in', $ids]]);
+            if ($result === false || $this->dao->getColumn([['id', 'in', $ids]], 'id') !== []) {
+                throw new AdminException('删除失败');
+            }
+            return $result;
+        });
+    }
+
+    /** Validate the existing writer's literal sensitive values before begin. */
+    private function assertAdminChangeData(array $data): void
+    {
+        foreach (['status', 'is_del'] as $field) {
+            if (array_key_exists($field, $data) && !in_array($data[$field], [0, 1, '0', '1'], true)) {
+                throw new AdminException('参数错误');
+            }
+        }
+        if (array_key_exists('pwd', $data) && (!is_string($data['pwd']) || $data['pwd'] === '')) {
+            throw new AdminException('参数错误');
         }
     }
 

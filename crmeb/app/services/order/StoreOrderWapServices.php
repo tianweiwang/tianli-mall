@@ -14,6 +14,8 @@ namespace app\services\order;
 
 use app\dao\order\StoreOrderDao;
 use app\services\BaseServices;
+use app\services\marketplace\order\MarketplaceOrderSnapshotProjection as SavedOrder;
+use app\services\marketplace\order\MarketplaceTradePolicy;
 
 /**
  * Class StoreOrderWapServices
@@ -39,17 +41,17 @@ class StoreOrderWapServices extends BaseServices
     {
         $where = ['timeKey' => 'add_time', 'paid' => 1, 'refund_status' => 0, 'pid' => 0];
         //今日成交额
-        $data['todayPrice'] = $this->dao->together($where + ['time' => 'today'], 'pay_price');
+        $data['todayPrice'] = $this->dao->commercialTogether($where + ['time' => 'today'], 'pay_price');
         //今日订单数
-        $data['todayCount'] = $this->dao->count($where + ['time' => 'today']);
+        $data['todayCount'] = $this->dao->commercialCount($where + ['time' => 'today']);
         //昨日成交额
-        $data['proPrice'] = $this->dao->together($where + ['time' => 'yesterday'], 'pay_price');
+        $data['proPrice'] = $this->dao->commercialTogether($where + ['time' => 'yesterday'], 'pay_price');
         //昨日订单数
-        $data['proCount'] = $this->dao->count($where + ['time' => 'yesterday']);
+        $data['proCount'] = $this->dao->commercialCount($where + ['time' => 'yesterday']);
         //本月成交额
-        $data['monthPrice'] = $this->dao->together($where + ['time' => 'month'], 'pay_price');
+        $data['monthPrice'] = $this->dao->commercialTogether($where + ['time' => 'month'], 'pay_price');
         //本月订单数
-        $data['monthCount'] = $this->dao->count($where + ['time' => 'month']);
+        $data['monthCount'] = $this->dao->commercialCount($where + ['time' => 'month']);
         return $data;
     }
     
@@ -74,20 +76,30 @@ class StoreOrderWapServices extends BaseServices
      * @throws \think\db\exception\DbException
      * @throws \think\db\exception\ModelNotFoundException
      */
-    public function getWapAdminOrderList(array $where)
+    public function getWapAdminOrderList(array $where, string $marketplaceScope = '', int $viewerUid = 0)
     {
+        $viewer=SavedOrder::listViewer($marketplaceScope,$viewerUid);
+        if($marketplaceScope==='mobile'){
+            [$page,$limit]=$this->getPageValue();
+            return app()->make(StoreOrderServices::class)->readMobileOrderPage($viewerUid,$where,$page,$limit);
+        }
         [$page, $limit] = $this->getPageValue();
-        $list = $this->dao->getOrderList($where, ['*'], $page, $limit, ['pink']);
+        $list = $this->dao->getOrderList($where, ['*'], $page, $limit, ['pink'], 'add_time DESC,id DESC', $viewer);
         /** @var StoreOrderServices $orderServices */
         $orderServices = app()->make(StoreOrderServices::class);
         $list = $orderServices->tidyOrderList($list);
         foreach ($list as &$item) {
+            if($marketplaceScope!=='' && !array_key_exists('marketplace_trade_version',$item))throw new \crmeb\exceptions\AuthUnavailableException();
             $refund_num = array_sum(array_column($item['refund'], 'refund_num'));
             $cart_num = 0;
             foreach ($item['_info'] as $items) {
                 $cart_num += $items['cart_info']['cart_num'];
             }
             $item['is_all_refund'] = $refund_num == $cart_num ? true : false;
+            if($marketplaceScope!=='' && !MarketplaceTradePolicy::savedOrderIsLegacy($item)){
+                if($viewer!==null && (string)$item['uid']!==(string)$viewer)throw new \crmeb\exceptions\AuthUnavailableException();
+                $item=SavedOrder::orderListRow($item,$marketplaceScope);
+            }
         }
         return $list;
     }

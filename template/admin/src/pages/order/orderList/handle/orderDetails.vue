@@ -1,7 +1,12 @@
 <template>
   <div>
-    <el-drawer title="订单详情" :size="1000" :visible.sync="modals" wrapperClosable :before-close="handleClose">
-      <div v-if="orderDatalist">
+    <el-drawer class="fulfillment-drawer" title="订单详情" size="100%" :visible.sync="modals" wrapperClosable :before-close="handleClose">
+      <fulfillment-packages v-if="fulfillmentView && fulfillmentView.kind !== 'legacy' || fulfillmentLoading || fulfillmentError"
+        :view="fulfillmentView" :loading="fulfillmentLoading" :error="fulfillmentError" :form-images="visibleFormImages"
+        @form-image-load="formImageLoaded" @form-image-error="formImageFailed"
+        @page-change="$emit('fulfillment-page', $event)" @retry="$emit('fulfillment-retry')" @view-package="$emit('fulfillment-package', $event)"></fulfillment-packages>
+      <div v-if="fulfillmentView && fulfillmentView.kind === 'child'" class="fulfillment-parent"><el-button class="fulfillment-control" :disabled="fulfillmentLoading || !!fulfillmentError" @click="$emit('fulfillment-parent')">查看付款订单</el-button></div>
+      <div v-if="orderDatalist && (!fulfillmentView || fulfillmentView.kind !== 'child')">
         <div class="head">
           <div class="full">
             <img class="order_icon" :src="orderImg" alt="" />
@@ -15,7 +20,8 @@
           <ul class="list">
             <li class="item">
               <div class="title">订单状态</div>
-              <div>
+              <div v-if="savedFulfillmentReadonly && orderDatalist.orderInfo.schema === 2">{{ savedFulfillmentStatus }}</div>
+              <div v-else>
                 {{ orderDatalist.orderInfo._status._title }}
                 {{
                   orderDatalist.orderInfo.refund &&
@@ -29,7 +35,7 @@
               </div>
             </li>
             <li class="item">
-              <div class="title">实际支付</div>
+              <div class="title">{{ savedUnpaidOrder ? '订单金额' : savedTestPayment ? '测试支付金额' : '实际支付' }}</div>
               <div>¥ {{ orderDatalist.orderInfo.pay_price || '0.0' }}</div>
             </li>
             <li class="item" v-if="orderDatalist.orderInfo.refund_status == 2">
@@ -38,7 +44,8 @@
             </li>
             <li class="item">
               <div class="title">支付方式</div>
-              <div>{{ orderDatalist.orderInfo.pay_type | payType }}</div>
+              <div v-if="savedUnpaidOrder">未支付</div>
+              <div v-else>{{ orderDatalist.orderInfo.pay_type | payType(savedMarketplaceV1) }}</div>
             </li>
             <li class="item">
               <div class="title">支付时间</div>
@@ -124,12 +131,12 @@
                   <div class="value">{{ orderDatalist.orderInfo.memberPrice || '0.0' }}</div>
                 </li>
                 <li class="item">
-                  <div>实际支付：</div>
+                  <div>{{ savedUnpaidOrder ? '订单金额' : savedTestPayment ? '测试支付金额' : '实际支付' }}：</div>
                   <div class="value">{{ orderDatalist.orderInfo.pay_price || '0.0' }}</div>
                 </li>
               </ul>
             </div>
-            <div class="section">
+            <div class="section" v-if="!savedMarketplaceV1">
               <div class="title">返佣信息(金额｜用户UID)</div>
               <ul class="list">
                 <li class="item">
@@ -169,7 +176,7 @@
                   <div>{{ orderDatalist.orderInfo.delivery_type == 'express' ? '物流单号：' : '送货人电话：' }}</div>
                   <div class="value">
                     {{ orderDatalist.orderInfo.delivery_id }}
-                    <a v-if="orderDatalist.orderInfo.delivery_type == 'express'" v-db-click @click="openLogistics"
+                    <a v-if="!savedFulfillmentReadonly && orderDatalist.orderInfo.delivery_type == 'express'" v-db-click @click="openLogistics"
                       >物流查询</a
                     >
                   </div>
@@ -225,7 +232,7 @@
                   v-if="orderDatalist.orderInfo.invoice.header_type === 2 && orderDatalist.orderInfo.invoice.type === 1"
                 >
                   <div>联系电话：</div>
-                  <div class="value">{{ orderDatalist.orderInfo.invoice.user_phone || '' }}</div>
+                  <div class="value">{{ (savedMarketplaceV1 ? orderDatalist.orderInfo.invoice.drawer_phone : orderDatalist.orderInfo.invoice.user_phone) || '' }}</div>
                 </li>
                 <li
                   class="item"
@@ -251,7 +258,23 @@
                 </li>
               </ul>
             </div>
-            <div class="section" v-if="orderDatalist.orderInfo.custom_form.length">
+            <div class="section" v-if="savedMarketplaceV1 && savedGroups.length">
+              <div class="title">已保存表单</div>
+              <div class="saved-product" v-for="group in savedGroups" :key="String(group.product_id)+':'+group.definition_sha256">
+                <div class="saved-product-name">{{group.product_name}}</div>
+                <div class="saved-field" v-for="field in group.fields" :key="field.field_index">
+                  <div class="saved-title">{{field.field_index+1}}. {{field.title}}：</div>
+                  <div v-if="field.label==='img'" class="saved-images">
+                    <template v-for="image in formImagesFor(group, field)">
+                      <img v-if="image.url" :key="image.key + ':' + image.url" v-viewer :src="image.url" alt="已保存图片" @load="formImageLoaded(image)" @error="formImageFailed(image)" />
+                      <span v-else :key="image.key + ':status'" role="status">{{ image.error || '正在读取图片…' }}</span>
+                    </template>
+                  </div>
+                  <div v-else class="saved-value">{{field.value}}</div>
+                </div>
+              </div>
+            </div>
+            <div class="section" v-if="!savedMarketplaceV1 && orderDatalist.orderInfo.custom_form.length">
               <div class="title">表单信息</div>
               <ul class="list">
                 <li
@@ -266,12 +289,32 @@
                   </template>
                   <template v-else>
                     <div>{{ item.title }}：</div>
-                    <div v-for="(img, i) in item.value" :key="i" class="img">
-                      <img v-viewer :src="img" alt="" />
+                    <div v-for="image in legacyFormImagesFor(item)" :key="image.key" class="img legacy-form-picture">
+                      <img v-if="image.url" v-viewer :src="image.url" alt="已保存图片" @error="legacyFormImageFailed(image)" />
+                      <span v-else class="legacy-form-image-note">{{image.loading ? '正在读取图片' : image.error || '图片待读取'}}</span>
                     </div>
+                    <span v-if="legacyFormImageBlocked" class="legacy-form-image-note">登录身份已变化，请重新打开订单</span>
                   </template>
                 </li>
               </ul>
+            </div>
+            <div v-if="is_refund && !savedMarketplaceV1 && orderDatalist.orderInfo.refund_materials" class="section">
+              <div class="title">退款材料</div>
+              <div v-if="orderDatalist.orderInfo.refund_explain">申请说明：{{orderDatalist.orderInfo.refund_explain}}</div>
+              <div v-if="orderDatalist.orderInfo.refund_img && orderDatalist.orderInfo.refund_img.length">
+                <div>原有材料</div>
+                <el-image v-for="(url,index) in orderDatalist.orderInfo.refund_img" :key="'legacy-url-' + index" :src="url" :preview-src-list="orderDatalist.orderInfo.refund_img"></el-image>
+              </div>
+              <div v-if="legacyPlatformProblem">{{legacyPlatformProblem}}</div>
+              <div v-for="group in ['application','shipping']" :key="'private-' + group">
+                <div v-if="legacyMaterialImagesFor(orderDatalist.orderInfo,group).length">{{group === 'application' ? '申请材料' : '寄回材料'}}</div>
+                <div v-for="image in legacyMaterialImagesFor(orderDatalist.orderInfo,group)" :key="image.key">
+                  <el-image v-if="image.url" :src="image.url" :preview-src-list="[image.url]" @error="legacyMaterialImageFailed(image)"></el-image>
+                  <span v-else>{{image.loading ? '正在读取原图' : image.error || '原图待读取'}}</span>
+                  <el-button v-if="!image.loading && !image.url" type="text" @click="loadLegacyMaterialImage(image)">重新读取原图</el-button>
+                </div>
+              </div>
+              <div v-if="orderDatalist.orderInfo.refund_shipping_note">寄回备注：{{orderDatalist.orderInfo.refund_shipping_note}}</div>
             </div>
             <div class="section">
               <div class="title">订单备注</div>
@@ -294,7 +337,7 @@
                             ? scope.row.productInfo.attrInfo.image
                             : scope.row.productInfo.image
                         "
-                        :preview-src-list="[scope.row.productInfo.attrInfo.image]"
+                        :preview-src-list="[scope.row.productInfo.attrInfo ? scope.row.productInfo.attrInfo.image : scope.row.productInfo.image]"
                       />
                     </div>
                     <div>
@@ -335,7 +378,7 @@
               </el-table-column> -->
             </el-table>
           </el-tab-pane>
-          <el-tab-pane label="订单记录" name="orderList">
+          <el-tab-pane v-if="!savedFulfillmentReadonly" label="订单记录" name="orderList">
             <el-table class="mt20" :data="recordData" v-loading="loading" empty-text="暂无数据" highlight-current-row>
               <el-table-column label="订单ID" min-width="100">
                 <template slot-scope="scope">
@@ -381,10 +424,16 @@
   </div>
 </template>
 <script>
+import {legacyRefundMaterialImages} from '@/api/legacy-refund-materials';
+import {legacyOrderFormImages} from '@/api/legacy-order-form';
 import { getExpress } from '@/api/order';
+import fulfillmentPackages, { rootOrderStatusText, readPlatformFulfillment } from '../components/fulfillmentPackages.vue';
+import { orderFormImages, readSavedOrderFormRoot } from '@/api/marketplace-order-form';
 import { getOrderRecord } from '@/api/order';
 export default {
   name: 'orderDetails',
+  components: { fulfillmentPackages },
+  mixins: [orderFormImages, legacyRefundMaterialImages, legacyOrderFormImages],
   data() {
     return {
       activeName: 'detail',
@@ -408,6 +457,9 @@ export default {
     };
   },
   props: {
+    fulfillmentView: { type: Object, default: null },
+    fulfillmentLoading: { type: Boolean, default: false },
+    fulfillmentError: { type: String, default: '' },
     orderDatalist: {
       type: Object,
       default: () => {
@@ -421,15 +473,49 @@ export default {
       default: 0,
     },
   },
+  computed: {
+    legacyFormOrder() { return !this.savedMarketplaceV1 ? this.orderDatalist && this.orderDatalist.orderInfo : null; },
+    legacyFormReadAllowed() { return !this.is_refund; },
+    legacyFormActive() { return this.modals && !this.fulfillmentLoading && !this.fulfillmentError && !!this.legacyFormOrder; },
+    legacyRefundReader() { return 'detail'; },
+    legacyRefundSources() { const source=this.orderDatalist && this.orderDatalist.orderInfo; return this.is_refund && !this.savedMarketplaceV1 && source ? [source] : []; },
+    legacyRefundActive() { return this.modals && this.is_refund === 1 && !this.savedMarketplaceV1; },
+    formImageSource() { return this.fulfillmentView && this.fulfillmentView.kind !== 'legacy' ? this.fulfillmentView : null; },
+    formImageGroups() { return this.formImageSource ? this.formImageSource.order.custom_form : null; },
+    formImageActive() { return this.modals && !!this.formImageSource && !this.fulfillmentLoading && !this.fulfillmentError; },
+    savedFulfillmentStatus() { return this.fulfillmentView && this.fulfillmentView.kind === 'root' ? rootOrderStatusText(this.fulfillmentView.order) : ''; },
+    savedFulfillmentReadonly() { return !!this.fulfillmentView && this.fulfillmentView.kind !== 'legacy'; },
+    savedMarketplaceV1() {
+      const version=this.orderDatalist && this.orderDatalist.orderInfo && this.orderDatalist.orderInfo.marketplace_trade_version;
+      return version===1 || version==='1';
+    },
+    savedTestPayment() {
+      return this.savedMarketplaceV1 && this.orderDatalist.orderInfo.pay_type === 'marketplace_test';
+    },
+    savedUnpaidOrder() {
+      return this.savedMarketplaceV1 && [0, '0'].includes(this.orderDatalist.orderInfo.paid);
+    },
+    savedGroups() {
+      if(!this.savedMarketplaceV1)return [];
+      return this.orderDatalist.orderInfo.custom_form.map(group => ({product_id:group.product_id,product_name:group.product_name,
+        definition_sha256:group.definition_sha256,fields:group.fields.map(field => ({field_index:field.field_index,
+          title:field.title,label:field.label,status:field.status,value:Array.isArray(field.value)?field.value.slice():field.value}))
+          .filter(field => field.value!=='' && !(Array.isArray(field.value)&&field.value.length===0))}))
+        .filter(group => group.fields.length);
+    },
+  },
   watch: {
     modals(val) {
       if (val) {
         this.activeName = 'detail';
+      } else {
+        this.$emit('detail-close');
       }
     },
   },
   filters: {
-    payType(val) {
+    payType(val, savedV1) {
+      if (savedV1 === true && val === 'marketplace_test') return '测试支付';
       let obj = {
         yue: '余额',
         weixin: '微信支付',
@@ -440,11 +526,22 @@ export default {
     },
   },
   methods: {
+    async resolveFormImageRoot(context, source) {
+      if (source.kind === 'root') return source.order;
+      if (source.kind !== 'child') throw new Error('订单保存资料不可用');
+      const data = await readSavedOrderFormRoot(context, source.order.root_order_id);
+      if (!data || !data.orderInfo || !data.userInfo) throw new Error('订单保存资料不可用');
+      const root = readPlatformFulfillment(data.orderInfo, true);
+      if (root.kind !== 'root' || String(root.order.id) !== String(source.order.root_order_id) || root.order.order_id !== source.order.root_order_no) throw new Error('付款订单资料未确认');
+      return root.order;
+    },
     openLogistics() {
+      if (this.savedFulfillmentReadonly) return;
       this.getOrderData();
     },
     // 获取订单物流信息
     getOrderData() {
+      if (this.savedFulfillmentReadonly) return;
       getExpress(this.orderId)
         .then(async (res) => {
           this.result = res.data.result;
@@ -463,6 +560,7 @@ export default {
       this.modals = false;
     },
     getRecordList() {
+      if (this.savedFulfillmentReadonly) return;
       let data = {
         id: this.is_refund ? this.orderDatalist.orderInfo.store_order_id : this.orderDatalist.orderInfo.id,
         datas: this.page,
@@ -482,6 +580,18 @@ export default {
 };
 </script>
 <style lang="scss" scoped>
+.legacy-form-image-note { display: block; max-width: 160px; font-size: 12px; line-height: 1.5; color: #666; overflow-wrap: anywhere; }
+.fulfillment-drawer ::v-deep .el-drawer { max-width: 1000px; }
+.fulfillment-parent { display: flex; justify-content: center; box-sizing: border-box; padding: 20px; }
+.fulfillment-control { display: flex; align-items: center; justify-content: center; box-sizing: border-box; max-width: 100%; min-width: 0; min-height: 44px; height: auto; margin: 0; padding: 10px 16px; line-height: 1.4; text-align: center; white-space: normal; }
+.fulfillment-control ::v-deep > span { display: flex; align-items: center; justify-content: center; min-width: 0; white-space: normal; text-align: center; }
+.saved-product + .saved-product { margin-top: 20px; }
+.saved-product-name { font-weight: 600; margin-bottom: 12px; overflow-wrap: anywhere; }
+.saved-field { margin-top: 12px; }
+.saved-title,.saved-value { white-space: pre-wrap; overflow-wrap: anywhere; }
+.saved-value { margin-top: 6px; color: #666; }
+.saved-images { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+.saved-images img { width: 80px; height: 80px; object-fit: cover; }
 ::v-deep .el-tabs--border-card > .el-tabs__header .el-tabs__item.is-active {
   border-bottom: none;
 }
@@ -715,6 +825,30 @@ export default {
     .time {
       font-size: 12px;
       color: #2d8cf0;
+    }
+  }
+}
+@media screen and (max-width: 800px) {
+  .section {
+    .item {
+      flex: 0 0 100%;
+      min-width: 0;
+    }
+
+    .item:nth-child(3n + 1),
+    .item:nth-child(3n + 2),
+    .item:nth-child(3n + 3) {
+      padding-left: 0;
+      padding-right: 0;
+    }
+
+    .item > div:first-child:not(:last-child) {
+      flex: 0 0 7em;
+    }
+
+    .item > .value {
+      min-width: 0;
+      overflow-wrap: anywhere;
     }
   }
 }

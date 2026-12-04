@@ -68,10 +68,15 @@ Route::group(function () {
 //移动端商家管理
 Route::group(function () {
     Route::get('admin/order/statistics', 'v1.admin.StoreOrderController/statistics')->name('adminOrderStatistics')->option(['real_name' => '订单数据统计']);//订单数据统计
+    Route::get('admin/order/form/legacy/orders/<order_id>/files/<asset_id>/content','v1.order.LegacyOrderFormController/mobile')->option(['real_name'=>'旧订单资料原图','legacy_order_form_reader'=>'mobile']);
     Route::get('admin/order/data', 'v1.admin.StoreOrderController/data')->name('adminOrderData')->option(['real_name' => '订单每月统计数据']);//订单每月统计数据
     Route::get('admin/order/list', 'v1.admin.StoreOrderController/lst')->name('adminOrderList')->option(['real_name' => '订单列表']);//订单列表
     Route::get('admin/refund_order/list', 'v1.admin.StoreOrderController/refundOrderList')->name('adminOrderRefundList')->option(['real_name' => '退款订单列表']);//退款订单列表
+    Route::post('admin/order/detail/<root_id>/form-files/<asset_id>/read-ticket','v1.order.OrderFormReadController/mobile')->name('mobileOrderFormTicket')->option(['real_name'=>'订单表单原图票据']);
+    Route::get('admin/order/detail/<root_id>/form-files/<asset_id>/content','v1.order.OrderFormReadController/mobile')->name('mobileOrderFormContent')->option(['real_name'=>'订单表单原图']);
     Route::get('admin/order/detail/:orderId', 'v1.admin.StoreOrderController/detail')->name('adminOrderDetail')->option(['real_name' => '订单详情']);//订单详情
+    Route::post('admin/refund_order/detail/<refund_id>/materials/<asset_id>/read-ticket','v1.order.LegacyRefundMaterialController/mobile')->option(['real_name'=>'旧退款材料读票据','legacy_refund_private_reader'=>'mobile']);
+    Route::get('admin/refund_order/detail/<refund_id>/materials/<asset_id>/content','v1.order.LegacyRefundMaterialController/mobile')->option(['real_name'=>'旧退款材料原图','legacy_refund_private_reader'=>'mobile']);
     Route::get('admin/refund_order/detail/:uni', 'v1.admin.StoreOrderController/refundOrderDetail')->name('RefundOrderDetail')->option(['real_name' => '退款订单详情']);//退款订单详情
     Route::get('admin/order/delivery/gain/:orderId', 'v1.admin.StoreOrderController/delivery_gain')->name('adminOrderDeliveryGain')->option(['real_name' => '订单发货获取订单信息']);//订单发货获取订单信息
     Route::post('admin/order/delivery/keep/:id', 'v1.admin.StoreOrderController/delivery_keep')->name('adminOrderDeliveryKeep')->option(['real_name' => '订单发货']);//订单发货
@@ -102,6 +107,8 @@ Route::group(function () {
     Route::post('admin/manage/product/save_attr/:id', 'v1.admin.StoreManageController/saveProductAttr');
     Route::get('admin/manage/product/shipping_temp', 'v1.admin.StoreManageController/shippingTemp');
     Route::post('admin/manage/product/create', 'v1.admin.StoreManageController/createProduct');
+    Route::post('admin/manage/product/<product_id>/media/images/upload', 'v1.admin.StoreManageController/uploadProductImage')
+        ->option(['mobile_product_media'=>'image-upload']);
     // 商家管理用户管理
     Route::get('admin/manage/user', 'v1.admin.StoreManageController/user');
     Route::get('admin/manage/user/group', 'v1.admin.StoreManageController/userGroup');
@@ -134,7 +141,7 @@ Route::group(function () {
         Route::get('logout', 'v1.LoginController/logout')->name('logout')->option(['real_name' => '退出登录']);// 退出登录
         Route::post('switch_h5', 'v1.LoginController/switch_h5')->name('switch_h5')->option(['real_name' => '切换账号']);// 切换账号
         //公共类
-        Route::post('upload/image', 'v1.PublicController/upload_image')->name('uploadImage')->option(['real_name' => '图片上传']);//图片上传
+        Route::post('upload/image', 'v1.PublicController/upload_image')->name('uploadImage')->option(['real_name' => '图片上传', 'customer_public_compat_files' => true]);//图片上传
         // 用户微信转账详情接口
         Route::get('transfer/info', 'v1.PublicController/getTransferInfo')->name('getTransferInfo')->option(['real_name' => '用户微信转账详情接口']);// 用户微信转账详情接口
 
@@ -144,6 +151,10 @@ Route::group(function () {
         //用户类 客服聊天记录
         Route::get('user/service/list', 'v1.user.StoreService/lst')->name('userServiceList')->option(['real_name' => '客服列表']);//客服列表
         Route::get('user/service/record', 'v1.user.StoreService/record')->name('userServiceRecord')->option(['real_name' => '客服聊天记录']);//客服聊天记录
+        Route::get('user/service/files/capabilities','v1.user.ChatAsset/capabilities')->option(['real_name'=>'平台聊天素材协议','platform_chat_files'=>'api']);
+        Route::post('user/service/files','v1.user.ChatAsset/upload')->option(['real_name'=>'本人聊天图片上传','platform_chat_files'=>'api']);
+        Route::post('user/service/files/<asset_id>/read-ticket','v1.user.ChatAsset/ticket')->option(['real_name'=>'本人聊天原图票据','platform_chat_files'=>'api']);
+        Route::get('user/service/files/<asset_id>/content','v1.user.ChatAsset/content')->option(['real_name'=>'本人聊天原图','platform_chat_files'=>'api']);
         Route::post('user/service/feedback', 'v1.user.StoreService/saveFeedback')->name('saveFeedback')->option(['real_name' => '保存客服反馈信息']);//保存客服反馈信息
         Route::get('user/service/feedback', 'v1.user.StoreService/getFeedbackInfo')->name('getFeedbackInfo')->option(['real_name' => '获得客服反馈头部信息']);//获得客服反馈头部信息
         Route::get('user/service/get_adv', 'v1.user.StoreService/getKfAdv')->name('userServiceGetKfAdv')->option(['real_name' => '获取客服页面广告']);//获取客服页面广告
@@ -153,7 +164,8 @@ Route::group(function () {
         //用户类  用户coupons/order
         Route::get('user', 'v1.user.UserController/user')->name('user')->option(['real_name' => '个人中心']);//个人中心
         Route::post('user/spread', 'v1.user.UserController/spread')->name('userSpread')->option(['real_name' => '静默绑定授权']);//静默绑定授权
-        Route::post('user/edit', 'v1.user.UserController/edit')->name('userEdit')->option(['real_name' => '用户修改信息']);//用户修改信息
+        Route::post('user/avatar/files', 'v1.user.UserController/uploadAvatar')->name('userAvatarFiles')->option(['real_name'=>'本人头像上传','customer_avatar_files'=>true]);
+        Route::post('user/edit', 'v1.user.UserController/edit')->name('userEdit')->option(['real_name' => '用户修改信息','customer_avatar_profile'=>true]);//用户修改信息
         Route::get('user/balance', 'v1.user.UserController/balance')->name('userBalance')->option(['real_name' => '用户资金统计']);//用户资金统计
         Route::get('userinfo', 'v1.user.UserController/userinfo')->name('userinfo')->option(['real_name' => '用户信息']);// 用户信息
     })->option(['parent' => 'user', 'cate_name' => '用户中心']);
@@ -212,9 +224,28 @@ Route::group(function () {
 
     Route::group(function () {
         //订单类
+        Route::get('order/fulfillment/packages/:childNo','v1.order.FulfillmentController/read')->name('fulfillmentPackage')->option(['real_name'=>'履约包裹详情']);
+        Route::post('order/fulfillment/packages/:childNo/receipt','v1.order.FulfillmentController/receipt')->name('fulfillmentReceipt')->option(['real_name'=>'履约包裹收货']);
         Route::post('order/check_shipping', 'v1.order.StoreOrderController/checkShipping')->name('checkShipping')->option(['real_name' => '检测是否显示快递和自提标签']); //检测是否显示快递和自提标签
+        Route::get('order/combined/availability', 'v1.order.CombinedCheckoutController/availability')->name('combinedCheckoutAvailability');
+        Route::post('order/combined/confirm', 'v1.order.CombinedCheckoutController/confirm')->name('combinedCheckoutConfirm')->middleware(BlockerMiddleware::class);
+        Route::post('order/combined/:orderNo/create', 'v1.order.CombinedCheckoutController/create')->name('combinedCheckoutCreate')->middleware(BlockerMiddleware::class);
+        Route::post('order/combined/:orderNo/pay', 'v1.order.CombinedCheckoutController/pay')->name('combinedCheckoutPay')->middleware(BlockerMiddleware::class);
+        Route::post('order/combined/:orderNo/cancel', 'v1.order.CombinedCheckoutController/cancel')->name('combinedCheckoutCancel')->middleware(BlockerMiddleware::class);
+        Route::get('order/combined/:orderNo', 'v1.order.CombinedCheckoutController/detail')->name('combinedCheckoutDetail');
+        Route::get('order/combined', 'v1.order.CombinedCheckoutController/listing')->name('combinedCheckoutList');
         Route::post('order/confirm', 'v1.order.StoreOrderController/confirm')->name('orderConfirm')->option(['real_name' => '订单确认']); //订单确认
+        Route::post('order/form/legacy/confirm/<key>/products/<product_id>/fields/<field_index>/files','v1.order.LegacyOrderFormController/upload')->option(['real_name'=>'旧订单资料图片上传','legacy_order_form_files'=>true]);
+        Route::get('order/form/legacy/confirm/<key>/files/<asset_id>/content','v1.order.LegacyOrderFormController/confirmation')->option(['real_name'=>'旧订单确认资料原图','legacy_order_form_reader'=>'confirmation']);
+        Route::get('order/form/legacy/orders/<order_id>/files/<asset_id>/content','v1.order.LegacyOrderFormController/customer')->option(['real_name'=>'旧订单资料原图','legacy_order_form_reader'=>'customer']);
+        Route::post('order/confirm/<key>/forms/<product_id>/<field_index>/files', 'v1.order.OrderFormUploadController/upload')->name('orderFormFiles')->option(['real_name'=>'订单表单图片上传','customer_order_form_files'=>true]);
+        Route::post('order/confirm/<key>/form-files/<asset_id>/read-ticket','v1.order.OrderFormReadController/confirmation')->name('confirmationFormTicket')->option(['real_name'=>'确认表单原图票据']);
+        Route::get('order/confirm/<key>/form-files/<asset_id>/content','v1.order.OrderFormReadController/confirmation')->name('confirmationFormContent')->option(['real_name'=>'确认表单原图']);
+        Route::post('order/<root_id>/form-files/<asset_id>/read-ticket','v1.order.OrderFormReadController/customer')->name('customerOrderFormTicket')->option(['real_name'=>'订单表单原图票据']);
+        Route::get('order/<root_id>/form-files/<asset_id>/content','v1.order.OrderFormReadController/customer')->name('customerOrderFormContent')->option(['real_name'=>'订单表单原图']);
         Route::post('order/computed/:key', 'v1.order.StoreOrderController/computedOrder')->name('computedOrder')->option(['real_name' => '计算订单金额']); //计算订单金额
+        Route::post('order/confirmation/:key/restore', 'v1.order.StoreOrderController/restoreConfirmation')->name('orderConfirmationRestore')->option(['real_name' => '恢复订单确认']);
+        Route::post('order/confirmation/:key', 'v1.order.StoreOrderController/confirmation')->name('orderConfirmation')->option(['real_name' => '订单提交结果']);
         Route::post('order/create/:key', 'v1.order.StoreOrderController/create')->name('orderCreate')->middleware(BlockerMiddleware::class)->option(['real_name' => '订单创建']); //订单创建
         Route::get('order/data', 'v1.order.StoreOrderController/data')->name('orderData')->option(['real_name' => '订单统计数据']); //订单统计数据
         Route::get('order/list', 'v1.order.StoreOrderController/lst')->name('orderList')->option(['real_name' => '订单列表']); //订单列表
@@ -227,8 +258,14 @@ Route::group(function () {
         Route::post('order/del', 'v1.order.StoreOrderController/del')->name('orderDel')->option(['real_name' => '订单删除']); //订单删除
         Route::post('order/again', 'v1.order.StoreOrderController/again')->name('orderAgain')->option(['real_name' => '再次下单']); //订单 再次下单
         Route::post('order/pay', 'v1.order.StoreOrderController/pay')->name('orderPay')->option(['real_name' => '订单支付']); //订单支付
+        Route::get('order/<order_no>/test-payment', 'v1.order.TestPaymentController/options')->name('orderTestPaymentOptions')->option(['real_name' => '本人V1订单测试支付能力']);
+        Route::post('order/<order_no>/test-payment', 'v1.order.TestPaymentController/pay')->name('orderTestPayment')->option(['real_name' => '本人V1订单测试支付']);
         Route::post('order/product', 'v1.order.StoreOrderController/product')->name('orderProduct')->option(['real_name' => '订单商品信息']); //订单商品信息
-        Route::post('order/comment', 'v1.order.StoreOrderController/comment')->name('orderComment')->option(['real_name' => '订单评价']); //订单评价
+        Route::get('order/reviews/<root_id>/<item_id>', 'v1.order.OrderReviewController/quote')->name('orderReviewQuote')->option(['real_name'=>'订单商品评价准备']);
+        Route::post('order/reviews/<root_id>/<item_id>', 'v1.order.OrderReviewController/create')->name('orderReviewCreate')->option(['real_name'=>'提交订单商品评价']);
+        Route::post('order/reviews/<root_id>/<item_id>/files', 'v1.order.OrderReviewController/upload')->name('orderReviewFiles')->option(['real_name'=>'订单评价图片上传','customer_review_files'=>true]);
+        Route::post('order/legacy/reviews/<unique>/files', 'v1.order.StoreOrderController/uploadLegacyReview')->name('legacyOrderReviewFiles')->option(['real_name'=>'旧订单评价图片上传','customer_legacy_review_files'=>true]);
+        Route::post('order/comment', 'v1.order.StoreOrderController/comment')->name('orderComment')->option(['real_name' => '订单评价','customer_legacy_review_save'=>true]); //订单评价
         Route::get('order/cashier/:orderId/[:type]', 'v1.order.StoreOrderController/cashier')->name('orderCashier')->option(['real_name' => '订单收银台']); //订单收银台
         Route::get('order/friend_detail', 'v1.order.StoreOrderController/friendDetail')->name('friendDetail')->option(['real_name' => '代付详情']);//代付详情
         Route::post('order/receive_gift/:oid', 'v1.order.StoreOrderController/receiveGift')->name('receiveGift')->option(['real_name' => '领取礼物']);//领取礼物
@@ -277,6 +314,9 @@ Route::group(function () {
 
     Route::group(function () {
         //提现类
+        Route::post('extract/files/<extractType>','v1.user.UserExtractController/uploadQr')->option(['real_name'=>'本人提现二维码上传','customer_withdrawal_qr_files'=>true]);
+        Route::post('extract/files/<asset_id>/read-ticket','v1.user.UserExtractController/qrMaterial')->option(['real_name'=>'本人提现二维码读票据','withdrawal_qr_private_reader'=>'customer']);
+        Route::get('extract/files/<asset_id>/content','v1.user.UserExtractController/qrMaterial')->option(['real_name'=>'本人提现二维码原图','withdrawal_qr_private_reader'=>'customer']);
         Route::get('extract/bank', 'v1.user.UserExtractController/bank')->name('extractBank')->option(['real_name' => '提现银行']);//提现银行/提现最低金额
         Route::post('extract/cash', 'v1.user.UserExtractController/cash')->name('extractCash')->option(['real_name' => '提现申请']);//提现申请
     })->option(['mark' => 'extract', 'mark_name' => '提现']);
@@ -335,20 +375,31 @@ Route::group(function () {
 
     Route::group(function () {
         /** 退款相关 */
+        Route::post('order/refund/legacy/orders/<order_id>/materials','v1.order.LegacyRefundMaterialController/uploadApplication')->option(['real_name'=>'本人旧退款申请图片','customer_legacy_refund_upload'=>'legacy_refund_evidence']);
+        Route::post('order/refund/legacy/<refund_id>/shipping-materials','v1.order.LegacyRefundMaterialController/uploadShipping')->option(['real_name'=>'本人旧退款寄回图片','customer_legacy_refund_upload'=>'refund_shipping_proof']);
+        Route::post('order/refund/legacy/orders/<order_id>/materials/<asset_id>/read-ticket','v1.order.LegacyRefundMaterialController/application')->option(['real_name'=>'本人旧退款草稿读票据','legacy_refund_private_reader'=>'application']);
+        Route::get('order/refund/legacy/orders/<order_id>/materials/<asset_id>/content','v1.order.LegacyRefundMaterialController/application')->option(['real_name'=>'本人旧退款草稿原图','legacy_refund_private_reader'=>'application']);
+        Route::post('order/refund/legacy/<refund_id>/materials/<asset_id>/read-ticket','v1.order.LegacyRefundMaterialController/customer')->option(['real_name'=>'本人旧退款材料读票据','legacy_refund_private_reader'=>'customer']);
+        Route::get('order/refund/legacy/<refund_id>/materials/<asset_id>/content','v1.order.LegacyRefundMaterialController/customer')->option(['real_name'=>'本人旧退款材料原图','legacy_refund_private_reader'=>'customer']);
+        Route::post('order/refund/files/:root_id','v1.order.AftersaleFileController/upload')->name('aftersaleFileUpload')->option(['real_name'=>'上传售后凭证']);
+        Route::post('order/refund/files/:file_id/read-ticket','v1.order.AftersaleFileController/ticket')->name('aftersaleFileTicket')->option(['real_name'=>'申请售后凭证读票']);
+        Route::get('order/refund/files/:file_id/content','v1.order.AftersaleFileController/content')->name('aftersaleFileContent')->option(['real_name'=>'读取售后凭证']);
         Route::get('order/refund/cart_info/:id', 'v1.order.StoreOrderController/refundCartInfo')->name('refundCartInfo')->option(['real_name' => '退款中间页面订单商品列表']);//退款中间页面订单商品列表
         Route::post('order/refund/cart_info', 'v1.order.StoreOrderController/refundCartInfoList')->name('StoreOrderRefundCartInfoList')->option(['real_name' => '获取退款商品列表']);//获取退款商品列表
-        Route::post('order/refund/apply/:id', 'v1.order.StoreOrderController/applyRefund')->name('StoreOrderApplyRefund')->option(['real_name' => '订单申请退款']);//订单申请退款
+        Route::post('order/refund/apply/:id', 'v1.order.StoreOrderController/applyRefund')->name('StoreOrderApplyRefund')->option(['real_name' => '订单申请退款','customer_legacy_refund_application'=>true]);//订单申请退款
         Route::get('order/refund/list', 'v1.order.StoreOrderRefundController/refundList')->name('refundList')->option(['real_name' => '退款单列表']);//退款单列表
         Route::get('order/refund/detail/:uni', 'v1.order.StoreOrderRefundController/refundDetail')->name('refundDetail')->option(['real_name' => '退款单详情']);//退款单详情
         Route::post('order/refund/cancel/:uni', 'v1.order.StoreOrderRefundController/cancelApply')->name('cancelApply')->option(['real_name' => '用户取消退款申请']);//用户取消退款申请
-        Route::post('order/refund/express', 'v1.order.StoreOrderRefundController/applyExpress')->name('refundDetail')->option(['real_name' => '退款单详情']);//退款单详情
+        Route::post('order/refund/express', 'v1.order.StoreOrderRefundController/applyExpress')->name('refundDetail')->option(['real_name' => '退款单详情','customer_legacy_refund_shipping'=>true]);//退款单详情
         Route::get('order/refund/del/:uni', 'v1.order.StoreOrderRefundController/delRefund')->name('delRefund')->option(['real_name' => '用户取消退款申请']);//用户取消退款申请
     })->option(['mark' => 'refund', 'mark_name' => '售后']);
 
     Route::group(function () {
         /** 代理商相关 */
+        Route::post('agent/apply/<apply_id>/files','v1.user.AgentLicenceController/upload')->option(['real_name'=>'本人执照图片上传','customer_agent_licence_files'=>true]);
+        Route::get('agent/licence/<asset_id>/content','v1.user.AgentLicenceController/content')->option(['real_name'=>'本人执照原图','customer_agent_licence_content'=>true]);
         Route::get('agent/apply/info', 'v1.user.DivisionController/applyInfo')->name('申请详情')->option(['real_name' => '申请详情']);//申请详情
-        Route::post('agent/apply/:id', 'v1.user.DivisionController/applyAgent')->name('applyAgent')->option(['real_name' => '申请代理商']);//申请代理商
+        Route::post('agent/apply/:id', 'v1.user.DivisionController/applyAgent')->name('applyAgent')->option(['real_name' => '申请代理商','customer_agent_licence_profile'=>true]);//申请代理商
         Route::get('agent/get_agent_agreement', 'v1.user.DivisionController/getAgentAgreement')->name('getAgentAgreement')->option(['real_name' => '代理商规则']);//代理商规则
         Route::get('agent/get_staff_list', 'v1.user.DivisionController/getStaffList')->name('getStaffList')->option(['real_name' => '员工列表']);//员工列表
         Route::post('agent/set_staff_percent', 'v1.user.DivisionController/setStaffPercent')->name('setStaffPercent')->option(['real_name' => '设置员工分佣比例']);//设置员工分佣比例
@@ -406,6 +457,7 @@ Route::group(function () {
         Route::get('product/detail/:id/[:type]', 'v1.store.StoreProductController/detail')->name('detail')->option(['real_name' => '商品详情']);//商品详情
         Route::get('groom/list/:type', 'v1.store.StoreProductController/groom_list')->name('groomList')->option(['real_name' => '获取首页推荐不同类型商品的轮播图和商品']);//获取首页推荐不同类型商品的轮播图和商品
         Route::get('products', 'v1.store.StoreProductController/lst')->name('products')->option(['real_name' => '商品列表']);//商品列表
+        Route::get('marketplace/stores/:id', 'v1.store.PublicStoreController/read')->name('publicMarketplaceStore')->option(['real_name' => '公开店铺资料']);
         Route::get('product/hot', 'v1.store.StoreProductController/product_hot')->name('productHot')->option(['real_name' => '为你推荐']);//为你推荐
         Route::get('reply/list/:id', 'v1.store.StoreProductController/reply_list')->name('replyList')->option(['real_name' => '商品评价列表']);//商品评价列表
         Route::get('reply/config/:id', 'v1.store.StoreProductController/reply_config')->name('replyConfig')->option(['real_name' => '商品评价数量和好评度']);//商品评价数量和好评度

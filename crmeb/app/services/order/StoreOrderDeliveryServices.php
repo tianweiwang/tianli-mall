@@ -56,6 +56,7 @@ class StoreOrderDeliveryServices extends BaseServices
         if (!$orderInfo) {
             throw new AdminException('订单未能查到,不能发货');
         }
+        \app\services\marketplace\order\MarketplaceTradePolicy::assertLegacyOrder($orderInfo->getData());
         if ($orderInfo->is_del) {
             throw new AdminException('订单已删除,不能发货');
         }
@@ -283,6 +284,7 @@ class StoreOrderDeliveryServices extends BaseServices
         if (!$order) {
             throw new AdminException('数据不存在');
         }
+        \app\services\marketplace\order\MarketplaceTradePolicy::assertLegacyOrder($order->getData());
         switch ($order['delivery_type']) {
             case 'send':
                 if (!$data['delivery_name']) {
@@ -388,6 +390,7 @@ class StoreOrderDeliveryServices extends BaseServices
         if (!$orderInfo) {
             throw new AdminException('订单未能查到,不能发货');
         }
+        \app\services\marketplace\order\MarketplaceTradePolicy::assertLegacyOrder($orderInfo->getData());
         if ($orderInfo->is_del) {
             throw new AdminException('订单已删除,不能发货');
         }
@@ -446,6 +449,9 @@ class StoreOrderDeliveryServices extends BaseServices
      */
     public function doDelivery(int $id, $orderInfo, array $data)
     {
+        $actual=$this->dao->get($id,['id','marketplace_trade_version']);
+        if(!$actual)throw new AdminException('订单未能查到,不能发货');
+        \app\services\marketplace\order\MarketplaceTradePolicy::assertLegacyOrder($actual->getData());
         $type = (int)$data['type'];
         unset($data['type']);
         //获取购物车内的商品标题
@@ -716,6 +722,11 @@ class StoreOrderDeliveryServices extends BaseServices
      */
     public function virtualSend($orderInfo)
     {
+        $actualOrder = $this->dao->get((int)$orderInfo['id'], ['*']);
+        if (!$actualOrder) {
+            throw new AdminException('订单未能查到,不能发货');
+        }
+        \app\services\marketplace\order\MarketplaceTradePolicy::assertLegacyOrder($actualOrder->getData());
         /** @var StoreOrderStatusServices $statusService */
         $statusService = app()->make(StoreOrderStatusServices::class);
         /** @var StoreOrderCartInfoServices $services */

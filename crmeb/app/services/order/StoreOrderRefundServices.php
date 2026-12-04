@@ -18,6 +18,8 @@ use app\services\activity\combination\StoreCombinationServices;
 use app\services\activity\combination\StorePinkServices;
 use app\services\activity\seckill\StoreSeckillServices;
 use app\services\BaseServices;
+use app\services\marketplace\order\MarketplaceOrderSnapshotProjection as SavedOrder;
+use app\services\marketplace\order\MarketplaceTradePolicy;
 use app\services\activity\coupon\StoreCouponIssueUserServices;
 use app\services\activity\coupon\StoreCouponUserServices;
 use app\services\pay\PayServices;
@@ -61,6 +63,63 @@ class StoreOrderRefundServices extends BaseServices
     {
         $this->dao = $dao;
         $this->storeOrderServices = $storeOrderServices;
+    }
+
+    /** Local legacy boundary only: supplied business values remain untouched after real saved identity checks. */
+    private function assertLegacySavedOrder($id, $provided = [], ?int $expectedUid = null)
+    {
+        if (!is_int($id) && !is_string($id)) {
+            throw new ApiException('订单不存在');
+        }
+        $saved = $this->storeOrderServices->get($id, ['*']);
+        if (!$saved) throw new ApiException('订单不存在');
+        $actual = $saved->getData();
+        MarketplaceTradePolicy::assertLegacyOrder($actual);
+        if ($provided instanceof \think\Model) $provided = $provided->getData();
+        if (!is_array($provided)) throw new ApiException('订单不存在');
+        foreach (['id', 'uid', 'pid', 'order_id'] as $field) {
+            if (array_key_exists($field, $provided)
+                && ((!is_int($provided[$field]) && !is_string($provided[$field]))
+                    || !array_key_exists($field, $actual) || (string)$provided[$field] !== (string)$actual[$field])) {
+                throw new ApiException('订单不存在');
+            }
+        }
+        if ($expectedUid !== null && (!array_key_exists('uid', $actual) || (string)$actual['uid'] !== (string)$expectedUid)) {
+            throw new ApiException('订单不存在');
+        }
+        if (!array_key_exists('pid', $actual)) throw new ApiException('订单不存在');
+        if ($actual['pid'] > 0) {
+            $parent = $this->storeOrderServices->get($actual['pid'], ['*']);
+            if (!$parent) throw new ApiException('订单不存在');
+            MarketplaceTradePolicy::assertLegacyOrder($parent->getData());
+        }
+        return $saved;
+    }
+
+    /** Fresh PK lookup deliberately has no is_cancel predicate: cancelApply has already cancelled its real row. */
+    private function assertLegacySavedRefund($id, ?int $expectedOrderId = null, $provided = [])
+    {
+        if (!is_int($id) && !is_string($id)) {
+            throw new ApiException('售后订单不存在');
+        }
+        $saved = $this->dao->get($id, ['*']);
+        if (!$saved) throw new ApiException('售后订单不存在');
+        $actual = $saved->getData();
+        if (!array_key_exists('store_order_id', $actual)) throw new ApiException('售后订单不存在');
+        if ($expectedOrderId !== null && (string)$actual['store_order_id'] !== (string)$expectedOrderId) {
+            throw new ApiException('售后订单不存在');
+        }
+        if ($provided instanceof \think\Model) $provided = $provided->getData();
+        if (!is_array($provided)) throw new ApiException('售后订单不存在');
+        foreach (['id', 'uid', 'store_order_id'] as $field) {
+            if (array_key_exists($field, $provided)
+                && ((!is_int($provided[$field]) && !is_string($provided[$field]))
+                    || !array_key_exists($field, $actual) || (string)$provided[$field] !== (string)$actual[$field])) {
+                throw new ApiException('售后订单不存在');
+            }
+        }
+        $this->assertLegacySavedOrder($actual['store_order_id']);
+        return $saved;
     }
 
     /**
@@ -125,6 +184,7 @@ class StoreOrderRefundServices extends BaseServices
             //退款拆分
             $orderRefundInfo = $this->dao->get($id);
             if (!$orderRefundInfo) throw new AdminException('数据不存在');
+            $this->assertLegacySavedRefund($id, null, $orderRefundInfo);
             $cart_ids = [];
             if ($orderRefundInfo['cart_info']) {
                 foreach ($orderRefundInfo['cart_info'] as $cart) {
@@ -318,6 +378,7 @@ class StoreOrderRefundServices extends BaseServices
     {
         $order = $this->dao->get($id, ['refund_type']);
         if (!$order) throw new AdminException('数据不存在');
+        $this->assertLegacySavedRefund($id);
         if ($order['refund_type'] == 4) {
             return true;
         }
@@ -334,6 +395,7 @@ class StoreOrderRefundServices extends BaseServices
      */
     public function payOrderRefund(int $type, $order, array $refundData)
     {
+        $this->assertLegacySavedOrder($order['id'] ?? null, $order);
         return $this->transaction(function () use ($type, $order, $refundData) {
 
             //回退积分和优惠卷
@@ -435,13 +497,23 @@ class StoreOrderRefundServices extends BaseServices
      */
     public function yueRefund($order, array $refundData)
     {
-        /** @var UserServices $userServices */
-        $userServices = app()->make(UserServices::class);
-        $userMoney = $userServices->value(['uid' => $order['uid']], 'now_money');
-        $res = $userServices->bcInc($order['uid'], 'now_money', $refundData['refund_price'], 'uid');
-        /** @var UserMoneyServices $userMoneyServices */
-        $userMoneyServices = app()->make(UserMoneyServices::class);
-        return $res && $userMoneyServices->income('pay_product_refund', $order['uid'], $refundData['refund_price'], bcadd((string)$userMoney, (string)$refundData['refund_price'], 2), $order['id']);
+        $this->assertLegacySavedOrder($order['id'] ?? null, $order);
+        return $this->transaction(function () use ($order, $refundData) {
+            /** @var UserServices $userServices */
+            $userServices = app()->make(UserServices::class);
+            $user = $userServices->selectModel(['uid' => $order['uid']])->lock(true)->find();
+            if (!$user) {
+                throw new AdminException('用户不存在');
+            }
+            $balance = bcadd((string)$user['now_money'], (string)$refundData['refund_price'], 2);
+            $user->now_money = $balance;
+            /** @var UserMoneyServices $userMoneyServices */
+            $userMoneyServices = app()->make(UserMoneyServices::class);
+            if (!$user->save() || !$userMoneyServices->income('pay_product_refund', $order['uid'], $refundData['refund_price'], $balance, $order['id'])) {
+                throw new AdminException('余额退款失败');
+            }
+            return true;
+        });
     }
 
     /**
@@ -452,6 +524,7 @@ class StoreOrderRefundServices extends BaseServices
      */
     public function integralAndCouponBack($order, $type = 'refund')
     {
+        $this->assertLegacySavedOrder($order['id'] ?? null, $order);
         /** @var StoreOrderStatusServices $statusService */
         $statusService = app()->make(StoreOrderStatusServices::class);
         $res = true;
@@ -489,6 +562,7 @@ class StoreOrderRefundServices extends BaseServices
      */
     public function regressionIntegral($order)
     {
+        $this->assertLegacySavedOrder($order['id'] ?? null, $order);
         /** @var UserServices $userServices */
         $userServices = app()->make(UserServices::class);
         $userInfo = $userServices->get($order['uid'], ['integral']);
@@ -565,6 +639,10 @@ class StoreOrderRefundServices extends BaseServices
      */
     public function regressionStock($order)
     {
+        // All existing producers pass the actual StoreOrder header (including split-order headers), never a refund PK.
+        $savedOrder = $this->storeOrderServices->get($order['id'], ['id', 'marketplace_trade_version']);
+        if (!$savedOrder) throw new ApiException('订单不存在');
+        MarketplaceTradePolicy::assertLegacyOrder($savedOrder->getData());
         if ($order['status'] == -2 || $order['is_del']) return true;
         $combination_id = $order['combination_id'];
         $seckill_id = $order['seckill_id'];
@@ -611,6 +689,7 @@ class StoreOrderRefundServices extends BaseServices
      */
     public function storeProductOrderRefundY($data, $order, $refund_price)
     {
+        $this->assertLegacySavedOrder($order['id'] ?? null, $order);
         /** @var StoreOrderStatusServices $statusService */
         $statusService = app()->make(StoreOrderStatusServices::class);
         $statusService->save([
@@ -642,6 +721,7 @@ class StoreOrderRefundServices extends BaseServices
      */
     public function storeProductOrderRefundYFasle(int $id, $refund_price)
     {
+        $this->assertLegacySavedOrder($id);
         /** @var StoreOrderStatusServices $statusService */
         $statusService = app()->make(StoreOrderStatusServices::class);
         $statusService->save([
@@ -659,6 +739,7 @@ class StoreOrderRefundServices extends BaseServices
      */
     public function storeProductOrderRefundNo(int $id, string $refundReason)
     {
+        $this->assertLegacySavedOrder($id);
         /** @var StoreOrderStatusServices $statusService */
         $statusService = app()->make(StoreOrderStatusServices::class);
         $statusService->save([
@@ -705,6 +786,7 @@ class StoreOrderRefundServices extends BaseServices
         if (!$orderRefundInfo) {
             throw new ApiException('售后订单不存在');
         }
+        $this->assertLegacySavedRefund($id, null, $orderRefundInfo);
         /** @var StoreOrderServices $storeOrderServices */
         $storeOrderServices = app()->make(StoreOrderServices::class);
         $this->transaction(function () use ($id, $data, $orderRefundInfo, $storeOrderServices) {
@@ -720,7 +802,7 @@ class StoreOrderRefundServices extends BaseServices
             /** @var StoreOrderStatusServices $statusService */
             $statusService = app()->make(StoreOrderStatusServices::class);
             $statusService->save([
-                'oid' => $id,
+                'oid' => $oid,
                 'change_type' => 'refund_n',
                 'change_message' => '不退款原因:' . ($data['refuse_reason'] ?? ''),
                 'change_time' => time()
@@ -776,6 +858,7 @@ class StoreOrderRefundServices extends BaseServices
      */
     public function refundIntegral($orderInfo, $back_integral)
     {
+        $this->assertLegacySavedOrder($orderInfo['id'] ?? null, $orderInfo);
         /** @var UserServices $userServices */
         $userServices = app()->make(UserServices::class);
         $integral = $userServices->value(['uid' => $orderInfo['uid']], 'integral');
@@ -815,6 +898,7 @@ class StoreOrderRefundServices extends BaseServices
         if (!$order) {
             throw new ApiException('订单不存在');
         }
+        $this->assertLegacySavedOrder($order['id'] ?? null, $order);
         if ($order['refund_status'] == 2) {
             throw new ApiException('订单已退款');
         }
@@ -913,26 +997,49 @@ class StoreOrderRefundServices extends BaseServices
      * @param $express
      * @return bool
      */
-    public function editRefundExpress($data)
+    public function editRefundExpress(array $data, int $actualUid)
     {
-        $this->transaction(function () use ($data) {
-            $id = $data['id'];
-            $data['refund_type'] = 5;
+        $materials=app()->make(\app\services\marketplace\assets\CustomerLegacyRefundAssetServices::class);
+        $outcome=null;$callbackCompleted=false;
+        try {
+        $this->transaction(function (\think\db\ConnectionInterface $connection) use ($data,$actualUid,$materials,&$outcome,&$callbackCompleted) {
+            $context=$materials->prepareShipping($connection,$actualUid,$data);
+            if($context['confirmation']){
+                $outcome=$materials->finishShipping($context);
+                $callbackCompleted=true;
+                return true;
+            }
+            $id=\app\dao\marketplace\assets\CustomerLegacyRefundAssetDao::integer($context['prior']['id'],1,2147483647);
             /** @var StoreOrderStatusServices $statusService */
             $statusService = app()->make(StoreOrderStatusServices::class);
             $res1 = false !== $statusService->save([
-                    'oid' => $id,
+                    'oid' => $context['prior']['store_order_id'],
                     'change_type' => 'refund_express',
-                    'change_message' => '用户已退货，订单号：' . $data['refund_express'],
+                    'change_message' => '用户已退货，订单号：' . $context['write']['refund_express'],
                     'change_time' => time()
                 ]);
-            if ($data['refund_img'] != '') unset($data['refund_img']);
-            if ($data['refund_explain'] != '') unset($data['refund_explain']);
-            $res2 = false !== $this->dao->update(['id' => $id], $data);
-            $res = $res1 && $res2;
-            if (!$res)
-                throw new ApiException('提交失败');
+            $resNote=true;
+            if($context['note']!=='')$resNote=false!==$statusService->save([
+                'oid'=>$context['prior']['store_order_id'],'change_type'=>'refund_shipping_note',
+                'change_message'=>\app\dao\marketplace\assets\CustomerLegacyRefundAssetDao::noteMessage($id,$context['note']),
+                'change_time'=>time()
+            ]);
+            // Application explanation and all existing images remain; this writes only the fixed return fields.
+            $res2=false!==$this->dao->update(['id'=>$id,'uid'=>$actualUid,'store_order_id'=>$context['prior']['store_order_id']],$context['write']);
+            if(!$res1||!$resNote||!$res2)throw new ApiException('提交失败');
+            $outcome=$materials->finishShipping($context);
+            $callbackCompleted=true;
+            return true;
         });
+        } catch (\Throwable $error) {
+            if($callbackCompleted&&is_array($outcome))throw new \app\services\marketplace\attachment\MerchantAttachmentOperationException([
+                'complete'=>false,'phase'=>'commit_outcome_unknown','physical_changed'=>false,'physical_complete'=>false,
+                'database_committed'=>null,'cleanup_complete'=>null
+            ]);
+            throw $error;
+        }
+        if(!is_array($outcome))throw new \crmeb\exceptions\AuthUnavailableException();
+        $materials->committed($outcome);
         return true;
     }
 
@@ -963,6 +1070,7 @@ class StoreOrderRefundServices extends BaseServices
         if (!$order) {
             throw new ApiException('订单不存在');
         }
+        $this->assertLegacySavedOrder($id, $order, $uid);
 
         $is_now = $this->dao->getCount([
             ['store_order_id', '=', $id],
@@ -980,6 +1088,7 @@ class StoreOrderRefundServices extends BaseServices
         //退部分
         $cartInfo = [];
         $cartInfos = $storeOrderCartInfoServices->getCartColunm(['oid' => $id], 'id,cart_id,cart_num,refund_num,cart_info');
+        $privateRefundOriginalCartInfos=$cartInfos;
         if ($cart_ids) {
             $cartInfo = array_combine(array_column($cartInfos, 'cart_id'), $cartInfos);
             $refund_num = 0;
@@ -1030,7 +1139,11 @@ class StoreOrderRefundServices extends BaseServices
         $refundData['add_time'] = time();
         $refundData['cart_info'] = json_encode(array_column($cartInfos, 'cart_info'));
         $refundData['is_pink_cancel'] = $isPink;
-        $res = $this->transaction(function () use ($id, $order, $cart_ids, $refundData, $storeOrderCartInfoServices, $cartInfo, $orderServices, $cartInfos) {
+        $privateRefundOutcome=null;$privateRefundCallbackCompleted=false;
+        $privateRefundFiles=app()->make(\app\services\marketplace\assets\CustomerLegacyRefundAssetServices::class);
+        try {
+        $res = $this->transaction(function (\think\db\ConnectionInterface $connection) use ($id, $uid, $order, $cart_ids, $refundData, $storeOrderCartInfoServices, $cartInfo, $orderServices, $cartInfos, $privateRefundFiles, &$privateRefundOutcome, $privateRefundOriginalCartInfos, &$privateRefundCallbackCompleted) {
+            $privateRefundContext=$privateRefundFiles->prepareApplication($connection,$uid,$id,$refundData,$privateRefundOriginalCartInfos);
             /** @var StoreOrderStatusServices $statusService */
             $statusService = app()->make(StoreOrderStatusServices::class);
             $res1 = false !== $statusService->save([
@@ -1047,6 +1160,7 @@ class StoreOrderRefundServices extends BaseServices
             if (!$res3) {
                 throw new ApiException('申请失败');
             }
+            if($privateRefundContext!==null)$privateRefundOutcome=$privateRefundFiles->bindApplication($privateRefundContext,(int)$res3->getData('id'));
             $res4 = true;
             if ($cart_ids) {
                 //修改订单商品退款信息
@@ -1058,8 +1172,16 @@ class StoreOrderRefundServices extends BaseServices
                     $res4 = $res4 && $storeOrderCartInfoServices->update(['oid' => $id, 'cart_id' => $cart['cart_id']], ['refund_num' => $cart['cart_num']]);
                 }
             }
+            $privateRefundCallbackCompleted=true;
             return $res1 && $res2 && $res3 && $res4;
         });
+        } catch (\Throwable $error) {
+            if($privateRefundCallbackCompleted&&is_array($privateRefundOutcome))throw new \app\services\marketplace\attachment\MerchantAttachmentOperationException([
+                'complete'=>false,'phase'=>'commit_outcome_unknown','physical_changed'=>false,'physical_complete'=>false,
+                'database_committed'=>null,'cleanup_complete'=>null
+            ]);
+            throw $error;
+        }
         $storeOrderCartInfoServices->clearOrderCartInfo($order['id']);
         //申请退款事件
         event('OrderRefundCreateAfterListener', [$order]);
@@ -1085,6 +1207,7 @@ class StoreOrderRefundServices extends BaseServices
             ChannelService::instance()->send('NEW_REFUND_ORDER', ['order_id' => $order['order_id']]);
         } catch (\Exception $e) {
         }
+        if($privateRefundOutcome!==null)$privateRefundFiles->committed($privateRefundOutcome);
         return $res;
     }
 
@@ -1120,15 +1243,26 @@ class StoreOrderRefundServices extends BaseServices
      * @param $where
      * @return array
      */
-    public function refundList($where)
+    public function refundList($where, string $marketplaceScope = '', int $viewerUid = 0, bool $legacyOnly = false)
     {
+        $viewer=SavedOrder::listViewer($marketplaceScope,$viewerUid);
         [$page, $limit] = $this->getPageValue();
-        $list = $this->dao->getList($where, $page, $limit);
-        $count = $this->dao->count($where);
-        $orderInfoList = $this->storeOrderServices->getColumn([['id', 'in', array_column($list, 'store_order_id')]], 'order_id,status', 'id');
+        $list = $this->dao->getList($where, $page, $limit, '*', [], $viewer, $legacyOnly);
+        $count = $legacyOnly ? $this->dao->countLegacyParentList($where)
+            : ($viewer===null ? $this->dao->count($where) : $this->dao->countVisibleMarketplaceList($where,$viewer));
+        $parentIds=array_values(array_unique(array_column($list,'store_order_id')));
+        $parentFields=$marketplaceScope===''?'order_id,status':'order_id,status,marketplace_trade_version,uid,mer_id';
+        $orderInfoList = $parentIds ? $this->storeOrderServices->getColumn([['id', 'in', $parentIds]], $parentFields, 'id') : [];
         $store_order_status = [-2 => '已退款', -1 => '退款中', '未发货', '待收货', '待评价', '已完成'];
         if ($list) {
             foreach ($list as &$item) {
+                $parent=$orderInfoList[$item['store_order_id']] ?? null;$publicV1=false;
+                if($marketplaceScope!==''){
+                    if(!is_array($parent) || !array_key_exists('marketplace_trade_version',$parent))throw new \crmeb\exceptions\AuthUnavailableException();
+                    $publicV1=!MarketplaceTradePolicy::savedOrderIsLegacy($parent);
+                    if($publicV1 && $viewer!==null && ((string)$item['uid']!==(string)$viewer
+                        ||(string)$parent['uid']!==(string)$viewer))throw new \crmeb\exceptions\AuthUnavailableException();
+                }
                 $item['paid'] = 1;
                 $item['add_time'] = $item['_add_time'] = isset($item['add_time']) ? date('Y-m-d H:i:s', (int)$item['add_time']) : '';
                 $item['cartInfo'] = $item['cart_info'];
@@ -1144,7 +1278,8 @@ class StoreOrderRefundServices extends BaseServices
                 }
                 $item['total_num'] = $item['refund_num'];
                 $item['pay_price'] = $item['refund_price'];
-                $item['pay_postage'] = floatval($this->getOrderSumPrice($item['cart_info'], 'postage_price', false));
+                $postage=$this->getOrderSumPrice($item['cart_info'], 'postage_price', false);
+                $item['pay_postage'] = $publicV1 ? $postage : floatval($postage);
 
                 if (in_array($item['refund_type'], [1, 2, 4, 5])) {
                     $_type = -1;
@@ -1162,19 +1297,26 @@ class StoreOrderRefundServices extends BaseServices
                 ];
                 $item['store_order_order_id'] = $orderInfoList[$item['store_order_id']]['order_id'] ?? '';
                 $item['store_order_status'] = $store_order_status[$orderInfoList[$item['store_order_id']]['status'] ?? -3] ?? '';
+                if($publicV1)$item=SavedOrder::refundListRow($item,$parent,$marketplaceScope);
+                elseif($marketplaceScope!=='')$item=app()->make(\app\services\marketplace\assets\CustomerLegacyRefundAssetServices::class)->project($item);
             }
         }
         $data['list'] = $list;
         $data['count'] = $count;
         $del_where = ['is_cancel' => 0];
+        if($marketplaceScope==='customer')$del_where['uid']=$viewer;
+        $bucketCount=function(array $bucket)use($viewer,$legacyOnly){
+            if($legacyOnly)return $this->dao->countLegacyParentList($bucket);
+            return $viewer===null?$this->dao->count($bucket):$this->dao->countVisibleMarketplaceList($bucket,$viewer);
+        };
         $data['num'] = [
-            0 => ['name' => '全部', 'num' => $this->dao->count($del_where)],
-            1 => ['name' => '仅退款', 'num' => $this->dao->count($del_where + ['refund_type' => 1])],
-            2 => ['name' => '退货退款', 'num' => $this->dao->count($del_where + ['refund_type' => 2])],
-            3 => ['name' => '拒绝退款', 'num' => $this->dao->count($del_where + ['refund_type' => 3])],
-            4 => ['name' => '商品待退货', 'num' => $this->dao->count($del_where + ['refund_type' => 4])],
-            5 => ['name' => '退货待收货', 'num' => $this->dao->count($del_where + ['refund_type' => 5])],
-            6 => ['name' => '已退款', 'num' => $this->dao->count($del_where + ['refund_type' => 6])]
+            0 => ['name' => '全部', 'num' => $bucketCount($del_where)],
+            1 => ['name' => '仅退款', 'num' => $bucketCount($del_where + ['refund_type' => 1])],
+            2 => ['name' => '退货退款', 'num' => $bucketCount($del_where + ['refund_type' => 2])],
+            3 => ['name' => '拒绝退款', 'num' => $bucketCount($del_where + ['refund_type' => 3])],
+            4 => ['name' => '商品待退货', 'num' => $bucketCount($del_where + ['refund_type' => 4])],
+            5 => ['name' => '退货待收货', 'num' => $bucketCount($del_where + ['refund_type' => 5])],
+            6 => ['name' => '已退款', 'num' => $bucketCount($del_where + ['refund_type' => 6])]
         ];
         return $data;
     }
@@ -1190,6 +1332,38 @@ class StoreOrderRefundServices extends BaseServices
      * @email 442384644@qq.com
      * @date 2023/02/17
      */
+    /** Customer-only saved response. Keep the shared internal/admin refundDetail path separate. */
+    public function getUserRefundDetail(string $uni,int $uid):array
+    {
+        if($uid<1 || !strlen(trim($uni)))throw new ApiException('订单不存在');
+        $owned=$this->dao->get(['order_id'=>$uni,'uid'=>$uid],['id','uid','store_order_id']);
+        if(!$owned)throw new ApiException('订单不存在');
+        $parent=$this->storeOrderServices->get(['id'=>$owned['store_order_id'],'uid'=>$uid]);
+        if(!$parent)throw new ApiException('订单不存在');
+        if(!MarketplaceTradePolicy::savedOrderIsLegacy($parent->getData())) {
+            return app()->make(\app\services\marketplace\order\MarketplaceOrderRefundReadServices::class)
+                ->detailForCustomer(app()->request,$uid,$uni);
+        }
+        $data=$this->refundDetail($uni);
+        if((string)($data['uid'] ?? '')!==(string)$uid
+            || (string)($data['store_order_id'] ?? '')!==(string)$owned['store_order_id'])throw new ApiException('订单不存在');
+        return app()->make(\app\services\marketplace\assets\CustomerLegacyRefundAssetServices::class)->project($data);
+    }
+
+    /** Read-only platform endpoint adapter; existing administrator/role middleware remains authoritative. */
+    public function getPlatformRefundDetail(string $uni):array
+    {
+        $refund=$this->dao->get(['order_id'=>$uni],['id','store_order_id']);
+        if(!$refund)throw new ApiException('订单不存在');
+        $parent=$this->storeOrderServices->get($refund['store_order_id']);
+        if(!$parent)throw new ApiException('订单不存在');
+        MarketplaceTradePolicy::assertLegacyOrder($parent->getData());
+        $data=$this->refundDetail($uni);
+        if((string)($data['id'] ?? '')!==(string)$refund['id']
+            ||(string)($data['store_order_id'] ?? '')!==(string)$refund['store_order_id'])throw new ApiException('订单不存在');
+        return app()->make(\app\services\marketplace\assets\CustomerLegacyRefundAssetServices::class)->project($data);
+    }
+
     public function refundDetail($uni)
     {
         if (!strlen(trim($uni))) throw new ApiException('参数错误');
@@ -1272,10 +1446,18 @@ class StoreOrderRefundServices extends BaseServices
         $orderData['_add_time'] = date('Y-m-d H:i:s', $orderData['add_time']);
         $orderData['add_time_y'] = date('Y-m-d', $orderData['add_time']);
         $orderData['add_time_h'] = date('H:i:s', $orderData['add_time']);
-        if (in_array($orderData['refund_type'], [1, 2, 4, 5])) {
+        if (in_array($orderData['refund_type'], [1, 2])) {
             $_type = -1;
             $_msg = '商家审核中,请耐心等待';
             $_title = '申请退款中';
+        } elseif ($orderData['refund_type'] == 4) {
+            $_type = -1;
+            $_title = '商品待退货';
+            $_msg = '已同意退货，请确认退货地址并填写寄回信息';
+        } elseif ($orderData['refund_type'] == 5) {
+            $_type = -1;
+            $_title = '退货待收货';
+            $_msg = '寄回信息已提交，等待商家收货处理';
         } elseif ($orderData['refund_type'] == 3) {
             $_type = -3;
             $_title = '拒绝退款';
@@ -1348,6 +1530,7 @@ class StoreOrderRefundServices extends BaseServices
         if (!$orderRefundInfo) {
             throw new ApiException('订单不存在');
         }
+        $this->assertLegacySavedRefund($id, $oid, $orderRefundInfo);
         $cart_ids = array_column($orderRefundInfo['cart_info'], 'id');
         /** @var StoreOrderCartInfoServices $storeOrderCartInfoServices */
         $storeOrderCartInfoServices = app()->make(StoreOrderCartInfoServices::class);
@@ -1401,6 +1584,7 @@ class StoreOrderRefundServices extends BaseServices
         if (!$order = $this->dao->get($id)) {
             throw new AdminException('订单不存在');
         }
+        $this->assertLegacySavedRefund($id, null, $order);
         $order->remark = $remark;
         if (!$order->save()) {
             throw new AdminException('备注失败');

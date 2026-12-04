@@ -40,13 +40,18 @@ class StoreOrderRefundController
      */
     public function refundList(Request $request)
     {
+        $query=$request->get(false);
+        if(is_array($query)&&array_key_exists('contract',$query)) {
+            return app('json')->success(app()->make(\app\services\marketplace\order\MarketplaceOrderRefundReadServices::class)
+                ->pageForCustomer($request,(int)$request->uid(),$query));
+        }
         $where = $request->getMore([
             ['refund_status', ''],
         ]);
         $where['uid'] = $request->uid();
         $where['is_cancel'] = 0;
         $where['is_del'] = 0;
-        $data = $this->services->refundList($where);
+        $data = $this->services->refundList($where,'customer',(int)$request->uid(),true);
         return app('json')->success($data);
     }
 
@@ -58,7 +63,7 @@ class StoreOrderRefundController
      */
     public function refundDetail(Request $request, $uni)
     {
-        $orderData = $this->services->refundDetail($uni);
+        $orderData = $this->services->getUserRefundDetail((string)$uni,(int)$request->uid());
         return app('json')->success($orderData);
     }
 
@@ -73,6 +78,16 @@ class StoreOrderRefundController
      */
     public function cancelApply(Request $request, $uni)
     {
+        $saved=$this->services->get(['order_id'=>$uni,'uid'=>$request->uid()],['id','store_order_id']);
+        if($saved) {
+            $root=app()->make(StoreOrderServices::class)->get(['id'=>$saved['store_order_id'],'uid'=>$request->uid()],['*']);
+            if(!$root)throw new \crmeb\exceptions\ApiException('订单不存在');
+            if(!\app\services\marketplace\order\MarketplaceTradePolicy::savedOrderIsLegacy($root->getData())) {
+                $raw=\app\services\marketplace\order\MarketplaceOrderRefundInput::decode($request->getContent());
+                return app('json')->success(app()->make(\app\services\marketplace\order\MarketplaceOrderRefundWriter::class)
+                    ->forCustomer($request,(int)$request->uid(),'withdraw',$uni,$raw));
+            }
+        }
         if (!strlen(trim($uni))) return app('json')->fail('参数错误');
         $orderRefund = $this->services->get(['order_id' => $uni, 'is_cancel' => 0]);
         if (!$orderRefund || $orderRefund['uid'] != $request->uid()) {
@@ -80,6 +95,18 @@ class StoreOrderRefundController
         }
         if (!in_array($orderRefund['refund_type'], [1, 2, 4, 5])) {
             return app('json')->fail('当前状态不能取消申请');
+        }
+        /** @var StoreOrderServices $orderServices */
+        $orderServices = app()->make(StoreOrderServices::class);
+        $actualOrder = $orderServices->get((int)$orderRefund['store_order_id'], ['*']);
+        if (!$actualOrder || (string)$actualOrder['uid'] !== (string)$request->uid()) {
+            return app('json')->fail('订单不存在');
+        }
+        \app\services\marketplace\order\MarketplaceTradePolicy::assertLegacyOrder($actualOrder->getData());
+        if ($actualOrder['pid'] > 0) {
+            $actualParent = $orderServices->get($actualOrder['pid'], ['*']);
+            if (!$actualParent) return app('json')->fail('订单不存在');
+            \app\services\marketplace\order\MarketplaceTradePolicy::assertLegacyOrder($actualParent->getData());
         }
         $this->services->update($orderRefund['id'], ['is_cancel' => 1]);
         $this->services->cancelOrderRefundCartInfo((int)$orderRefund['id'], (int)$orderRefund['store_order_id'], $orderRefund);
@@ -105,6 +132,19 @@ class StoreOrderRefundController
      */
     public function applyExpress(Request $request)
     {
+        if(strtolower($request->contentType())==='application/json') {
+            $raw=\app\services\marketplace\order\MarketplaceOrderRefundInput::decode($request->getContent());
+            if(array_key_exists('refund_no',$raw)) {
+                if(!is_string($raw['refund_no']))throw new \crmeb\exceptions\ApiException('参数错误');
+                $saved=$this->services->get(['order_id'=>$raw['refund_no'],'uid'=>$request->uid()],['id','store_order_id']);
+                if(!$saved)throw new \crmeb\exceptions\ApiException('订单不存在');
+                $root=app()->make(StoreOrderServices::class)->get(['id'=>$saved['store_order_id'],'uid'=>$request->uid()],['*']);
+                if(!$root||\app\services\marketplace\order\MarketplaceTradePolicy::savedOrderIsLegacy($root->getData()))
+                    throw new \crmeb\exceptions\ApiException('订单不存在');
+                return app('json')->success(app()->make(\app\services\marketplace\order\MarketplaceOrderRefundWriter::class)
+                    ->forCustomer($request,(int)$request->uid(),'express',$raw['refund_no'],$raw));
+            }
+        }
         $data = $request->postMore([
             ['id', ''],
             ['refund_express', ''],
@@ -112,9 +152,17 @@ class StoreOrderRefundController
             ['refund_express_name', ''],
             ['refund_img', ''],
             ['refund_explain', ''],
+            ['refund_shipping_note', null],
         ]);
+        $originalPost=$request->post(false);
+        if(!is_array($originalPost)||!array_key_exists('refund_shipping_note',$originalPost))unset($data['refund_shipping_note']);
         if ($data['id'] == '') return app('json')->fail('参数错误');
-        $res = $this->services->editRefundExpress($data);
+        try {
+            $res = $this->services->editRefundExpress($data,(int)$request->uid());
+        } catch (\app\services\marketplace\attachment\MerchantAttachmentOperationException $error) {
+            return \think\Response::create(['status'=>503,'msg'=>'寄回结果未确认，请保留草稿并先读取已保存退款','data'=>$error->receipt],'json',503)
+                ->allowCache(false)->header(['Cache-Control'=>'private, no-store, max-age=0','Pragma'=>'no-cache','Expires'=>'0']);
+        }
         if ($res)
             return app('json')->success('提交成功');
         else
@@ -129,7 +177,33 @@ class StoreOrderRefundController
      */
     public function delRefund(Request $request, $uni)
     {
+        $actualRefunds = $this->services->selectList(['order_id' => $uni, 'uid' => $request->uid()], 'id,store_order_id', 0, 0, 'id ASC');
+        if (!$actualRefunds->count()) return app('json')->fail('删除失败');
+        /** @var StoreOrderServices $actualOrderServices */
+        $actualOrderServices = app()->make(StoreOrderServices::class);
+        foreach ($actualRefunds as $actualRefund) {
+            $actualOrder = $actualOrderServices->get((int)$actualRefund['store_order_id'], ['*']);
+            if (!$actualOrder || (string)$actualOrder['uid'] !== (string)$request->uid()) {
+                return app('json')->fail('订单不存在');
+            }
+            \app\services\marketplace\order\MarketplaceTradePolicy::assertLegacyOrder($actualOrder->getData());
+            if ($actualOrder['pid'] > 0) {
+                $actualParent = $actualOrderServices->get($actualOrder['pid'], ['*']);
+                if (!$actualParent) return app('json')->fail('订单不存在');
+                \app\services\marketplace\order\MarketplaceTradePolicy::assertLegacyOrder($actualParent->getData());
+            }
+        }
         $oid = $this->services->value(['order_id' => $uni, 'uid' => $request->uid()], 'store_order_id');
+        $actualSelectedOrder = $actualOrderServices->get($oid, ['*']);
+        if (!$actualSelectedOrder || (string)$actualSelectedOrder['uid'] !== (string)$request->uid()) {
+            return app('json')->fail('订单不存在');
+        }
+        \app\services\marketplace\order\MarketplaceTradePolicy::assertLegacyOrder($actualSelectedOrder->getData());
+        if ($actualSelectedOrder['pid'] > 0) {
+            $actualSelectedParent = $actualOrderServices->get($actualSelectedOrder['pid'], ['*']);
+            if (!$actualSelectedParent) return app('json')->fail('订单不存在');
+            \app\services\marketplace\order\MarketplaceTradePolicy::assertLegacyOrder($actualSelectedParent->getData());
+        }
         $res = $this->services->update(['order_id' => $uni, 'uid' => $request->uid()], ['is_del' => 1]);
         /** @var StoreOrderServices $orderServices */
         $orderServices = app()->make(StoreOrderServices::class);

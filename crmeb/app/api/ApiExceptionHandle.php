@@ -19,7 +19,6 @@ use crmeb\exceptions\AuthException;
 use think\db\exception\DbException;
 use think\exception\Handle;
 use think\facade\Env;
-use think\facade\Log;
 use think\Response;
 use Throwable;
 use think\exception\ValidateException;
@@ -45,27 +44,21 @@ class ApiExceptionHandle extends Handle
      */
     public function report(Throwable $exception): void
     {
+        $denied = ($exception instanceof \crmeb\exceptions\AuthException
+                && in_array($exception->getCode(), [401, 403], true))
+            || ($exception instanceof \think\exception\HttpException
+                && in_array($exception->getStatusCode(), [401, 403], true));
+        if ($denied) {
+            \crmeb\services\RuntimeLog::exception($this->app, $exception);
+            return;
+        }
+        if (\app\services\marketplace\assets\PlatformChatAssetServices::isPrivateHttpRequest($this->app->request)) {
+            \crmeb\services\RuntimeLog::exception($this->app, $exception);
+            return;
+        }
+        if ($exception instanceof \app\services\marketplace\freight\MerchantFreightException) return;
         if (!$this->isIgnoreReport($exception)) {
-            $data = [
-                'file' => $exception->getFile(),
-                'line' => $exception->getLine(),
-                'message' => $this->getMessage($exception),
-                'code' => $this->getCode($exception),
-            ];
-
-            //日志内容
-            $log = [
-                request()->uid(),                                                                     //用户ID
-                request()->ip(),                                                                      //客户ip
-                ceil(msectime() - (request()->time(true) * 1000)),                               //耗时（毫秒）
-                request()->rule()->getMethod(),                                                       //请求类型
-                str_replace("/", "", request()->rootUrl()),                             //应用
-                request()->baseUrl(),                                                                 //路由
-                json_encode(request()->param(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),//请求参数
-                json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),             //报错数据
-
-            ];
-            Log::write(implode("|", $log), "error");
+            \crmeb\services\RuntimeLog::exception($this->app, $exception);
         }
     }
 
@@ -78,6 +71,15 @@ class ApiExceptionHandle extends Handle
      */
     public function render($request, Throwable $e): Response
     {
+        if (\app\services\marketplace\assets\PlatformChatAssetServices::isPrivateHttpRequest($request)) {
+            $status = $e instanceof AuthException && in_array($e->getCode(), [401, 403], true) ? $e->getCode() : 503;
+            $messages = [401 => '认证信息无效，请重新登录', 403 => '没有权限访问', 503 => '聊天图片服务暂不可用'];
+            return Response::create(['status' => $status, 'msg' => $messages[$status], 'data' => []], 'json', $status)
+                ->allowCache(false)->header(['Cache-Control' => 'private, no-store, max-age=0', 'X-Content-Type-Options' => 'nosniff']);
+        }
+        if ($e instanceof \app\services\marketplace\freight\MerchantFreightException) {
+            return Response::create(['status'=>$e->getCode(),'msg'=>$e->getMessage(),'data'=>[]], 'json', $e->getCode());
+        }
         $massageData = Env::get('app_debug', false) ? [
             'message' => $e->getMessage(),
             'file' => $e->getFile(),

@@ -1,20 +1,31 @@
 <template>
 	<view :style="colorStyle">
-		<view class="order-details">
+		<marketplace-fulfillment v-if="!isReturn && fulfillmentKind !== 'root' && (fulfillmentKind !== 'legacy' || fulfillmentLoading || fulfillmentError)"
+			:view="fulfillmentView" :loading="fulfillmentLoading" :form-images-active="privateFormImagesVisible" :error="fulfillmentError" :can-view-package="true"
+			@page-change="changeFulfillmentPage" @retry="retryFulfillment" @view-package="viewFulfillmentPackage"></marketplace-fulfillment>
+		<marketplace-receipt v-if="!isReturn && fulfillmentKind === 'child' && receipt" :receipt="receipt"
+			:pending="!!receiptPending" :sending="receiptSending" :reading="fulfillmentLoading"
+			:disabled="!isLogin || !!fulfillmentError || receiptPreparing || receiptNeedsRefresh"
+			:error="receiptError" :feedback="receiptFeedback" @submit="confirmReceipt" @retry="sendReceipt"></marketplace-receipt>
+		<view class="order-details" v-if="fulfillmentKind === 'legacy' || fulfillmentKind === 'root'">
 			<!-- 给header上与data上加on为退款订单-->
 			<view class="header bg-color acea-row row-middle" :class="isGoodsReturn ? 'on' : ''">
-				<view class="pictrue" v-if="isGoodsReturn == false">
+				<view class="pictrue" v-if="isGoodsReturn == false && orderInfo.status_pic">
 					<image :src="orderInfo.status_pic"></image>
 				</view>
-				<view class="data" :class="isGoodsReturn ? 'on' : ''">
-					<view class="state">{{ orderInfo._status._msg }}</view>
+				<view class="data" :class="isGoodsReturn || !orderInfo.status_pic ? 'on' : ''">
+					<view v-if="fulfillmentKind === 'root' && orderInfo.schema === 2" class="state">{{ rootOrderStatusText(fulfillmentView.order) }}</view>
+					<view v-else class="state">{{ orderInfo._status._msg }}</view>
 					<view>
 						{{ orderInfo.add_time_y }}
 						<text class="time">{{ orderInfo.add_time_h }}</text>
 					</view>
 				</view>
 			</view>
-			<view class="refund-msg" v-if="[4, 5].includes(orderInfo.refund_type)">
+			<marketplace-fulfillment v-if="fulfillmentKind === 'root'" :view="fulfillmentView" :loading="fulfillmentLoading" :form-images-active="privateFormImagesVisible"
+				:error="fulfillmentError" :can-view-package="true" @page-change="changeFulfillmentPage"
+				@retry="retryFulfillment" @view-package="viewFulfillmentPackage"></marketplace-fulfillment>
+			<view class="refund-msg" v-if="orderInfo.schema !== 2 && [4, 5].includes(orderInfo.refund_type)">
 				<view v-if="orderInfo._status.refund_name != ''">
 					<view class="refund-msg-user">
 						<text class="name">{{ orderInfo._status.refund_name }}</text>
@@ -43,11 +54,11 @@
 					</view>
 				</view>
 			</view>
-			<view class="line" v-if="[4, 5].includes(orderInfo.refund_type)">
+			<view class="line" v-if="orderInfo.schema !== 2 && [4, 5].includes(orderInfo.refund_type)">
 				<image src="@/static/images/line.jpg"></image>
 			</view>
 			<view class="mb-16" v-if="isGoodsReturn == false">
-				<view class="nav" v-if="is_gift != 2">
+				<view class="nav" v-if="fulfillmentKind === 'legacy' && is_gift != 2">
 					<view class="navCon acea-row row-between-wrapper" v-if="!is_gift">
 						<view :class="status.type == 0 || status.type == -9 ? 'on' : ''">{{ $t(`待付款`) }}</view>
 						<view :class="status.type == 1 || status.type == 5 ? 'on' : ''">
@@ -213,6 +224,7 @@
 				</view>
 			</view>
 			<orderGoods
+				v-if="fulfillmentKind === 'legacy'"
 				v-for="(item, index) in split"
 				:key="item.id"
 				:evaluate="item._status._type == 3 ? 3 : 0"
@@ -233,6 +245,7 @@
 				@openSubcribe="openSubcribe"
 			></orderGoods>
 			<orderGoods
+				:read-only="fulfillmentKind === 'root'"
 				:evaluate="evaluate"
 				:deliveryType="orderInfo.shipping_type"
 				:statusType="status.type"
@@ -279,6 +292,16 @@
 					<view>{{ $t(`用户备注`) }}：</view>
 					<view class="conter">{{ orderInfo.refund_explain }}</view>
 				</view>
+				<view v-if="legacyRefundVisible && legacyMaterialProblem" class="item">{{legacyMaterialProblem}}</view>
+				<view v-if="legacyMaterialsActive && legacyApplicationIds.length" class="item">
+				  <view>申请材料</view>
+				  <private-evidence :key="'legacy-application-' + legacyMaterialEpoch" :files="legacyApplicationIds" :reader="readLegacyMaterial"></private-evidence>
+				</view>
+				<view v-if="legacyMaterialsActive && legacyShippingIds.length" class="item">
+				  <view>寄回材料</view>
+				  <private-evidence :key="'legacy-shipping-' + legacyMaterialEpoch" :files="legacyShippingIds" :reader="readLegacyMaterial"></private-evidence>
+				</view>
+				<view v-if="legacyRefundVisible && legacyRefundSource && legacyRefundSource.refund_shipping_note" class="item">寄回备注：{{legacyRefundSource.refund_shipping_note}}</view>
 				<view class="item acea-row row-between" v-if="orderInfo.refund_img && orderInfo.refund_img.length">
 					<view>{{ $t(`申请图片`) }}：</view>
 					<view class="upload acea-row row-middle">
@@ -309,7 +332,7 @@
 				</view>
 				<view class="item acea-row row-between">
 					<view>{{ $t(`支付状态`) }}：</view>
-					<view class="conter" v-if="orderInfo.paid">{{ $t(`已支付`) }}</view>
+					<view class="conter" v-if="orderInfo.paid">{{ $t(savedTestPayment ? '已支付（测试）' : '已支付') }}</view>
 					<view class="conter" v-else>{{ $t(`未支付`) }}</view>
 				</view>
 				<view class="item acea-row row-between" v-if="orderInfo.paid">
@@ -336,12 +359,29 @@
 					</view>
 				</view>
 			</view>
-			<view class="wrapper" v-if="customForm && customForm.length">
+			<view class="wrapper" v-if="savedMarketplaceFormsV1 && savedMarketplaceFormGroups.length">
+				<view class="marketplace-saved-form-product" v-for="group in savedMarketplaceFormRenderGroups"
+					:key="group.renderKey">
+					<view class="item marketplace-saved-form-product-name">{{group.product_name}}</view>
+					<view class="item" v-for="field in group.fields" :key="field.field_index">
+						<view>{{field.field_index + 1}}. {{field.title}}：</view>
+						<view v-if="field.label === 'img'" class="upload">
+							<view class="pictrue" v-for="(image,imageIndex) in field.value" :key="imageIndex">
+								<image :src="orderFormImageSource(group,field,imageIndex)" mode="aspectFit" @click="previewOrderFormImages(group,field,imageIndex)"></image>
+							</view>
+						</view>
+						<view v-else class="marketplace-saved-form-value">{{field.value}}</view>
+					</view>
+				</view>
+				<button class="marketplace-saved-form-copy" @tap="copyText()">{{$t(`复制表单`)}}</button>
+			</view>
+			<view class="wrapper" v-if="!savedMarketplaceFormsV1 && customForm && customForm.length">
 				<view class="item acea-row row-between" v-for="(item, index) in customForm" :key="index">
 					<view class="upload" v-if="item.label == 'img'">
 						<view class="diy-from-title">{{ item.title }}：</view>
-						<view class="pictrue" v-for="(img, index) in item.value" :key="index">
-							<image :src="img"></image>
+						<view class="pictrue legacy-form-picture" v-for="(img, imageIndex) in item.value" :key="imageIndex">
+							<image v-if="legacyFormImageSource(item,imageIndex)" :src="legacyFormImageSource(item,imageIndex)" @click="previewLegacyFormImages(item,imageIndex)" @error="legacyFormImageFailed(item,imageIndex)"></image>
+							<text v-else class="legacy-form-image-note">{{legacyFormImageMessage(item,imageIndex)}}</text>
 						</view>
 					</view>
 					<view v-if="item.label !== 'img'" class="diy-from-title">{{ item.title }}：</view>
@@ -414,35 +454,35 @@
 			<view class="wrapper" v-if="orderInfo.total_price && (is_gift == 0 || is_gift == 1)">
 				<view class="item acea-row row-between">
 					<view>{{ $t(`商品总价`) }}：</view>
-					<view class="conter">{{ $t(`￥`) }}{{ (parseFloat(orderInfo.total_price) + parseFloat(orderInfo.vip_true_price)).toFixed(2) }}</view>
+					<view class="conter">{{ $t(`￥`) }}{{ savedMarketplaceFormsV1 ? addSavedMoney(orderInfo.total_price, orderInfo.vip_true_price) : (parseFloat(orderInfo.total_price) + parseFloat(orderInfo.vip_true_price)).toFixed(2) }}</view>
 				</view>
 				<view class="item acea-row row-between" v-if="orderInfo.pay_postage > 0">
 					<view>{{ $t(`配送运费`) }}：</view>
-					<view class="conter">{{ $t(`￥`) }}{{ parseFloat(orderInfo.pay_postage).toFixed(2) }}</view>
+					<view class="conter">{{ $t(`￥`) }}{{ savedMarketplaceFormsV1 ? strictSavedMoney(orderInfo.pay_postage) : parseFloat(orderInfo.pay_postage).toFixed(2) }}</view>
 				</view>
 				<view v-if="orderInfo.levelPrice > 0" class="item acea-row row-between">
 					<view>{{ $t(`用户等级优惠`) }}：</view>
-					<view class="conter">-{{ $t(`￥`) }}{{ parseFloat(orderInfo.levelPrice).toFixed(2) }}</view>
+					<view class="conter">-{{ $t(`￥`) }}{{ savedMarketplaceFormsV1 ? strictSavedMoney(orderInfo.levelPrice) : parseFloat(orderInfo.levelPrice).toFixed(2) }}</view>
 				</view>
 				<view v-if="orderInfo.memberPrice > 0" class="item acea-row row-between">
 					<view>{{ $t(`付费会员优惠`) }}：</view>
-					<view class="conter">-{{ $t(`￥`) }}{{ parseFloat(orderInfo.memberPrice).toFixed(2) }}</view>
+					<view class="conter">-{{ $t(`￥`) }}{{ savedMarketplaceFormsV1 ? strictSavedMoney(orderInfo.memberPrice) : parseFloat(orderInfo.memberPrice).toFixed(2) }}</view>
 				</view>
 				<view v-if="orderInfo.gift_price > 0" class="item acea-row row-between">
 					<view>{{ $t(`礼品附加费用`) }}：</view>
-					<view class="conter">-{{ $t(`￥`) }}{{ parseFloat(orderInfo.gift_price).toFixed(2) }}</view>
+					<view class="conter">-{{ $t(`￥`) }}{{ savedMarketplaceFormsV1 ? strictSavedMoney(orderInfo.gift_price) : parseFloat(orderInfo.gift_price).toFixed(2) }}</view>
 				</view>
 				<view class="item acea-row row-between" v-if="orderInfo.coupon_price > 0">
 					<view>{{ $t(`优惠券抵扣`) }}：</view>
-					<view class="conter">-{{ $t(`￥`) }}{{ parseFloat(orderInfo.coupon_price).toFixed(2) }}</view>
+					<view class="conter">-{{ $t(`￥`) }}{{ savedMarketplaceFormsV1 ? strictSavedMoney(orderInfo.coupon_price) : parseFloat(orderInfo.coupon_price).toFixed(2) }}</view>
 				</view>
 				<view class="item acea-row row-between" v-if="orderInfo.use_integral > 0">
 					<view>{{ $t(`积分抵扣`) }}：</view>
-					<view class="conter">-{{ $t(`￥`) }}{{ parseFloat(orderInfo.deduction_price).toFixed(2) }}</view>
+					<view class="conter">-{{ $t(`￥`) }}{{ savedMarketplaceFormsV1 ? strictSavedMoney(orderInfo.deduction_price) : parseFloat(orderInfo.deduction_price).toFixed(2) }}</view>
 				</view>
 				<view class="actualPay acea-row row-right" v-if="!orderInfo.help_info.help_status">
-					{{ $t(`实付款`) }}：
-					<text class="money font-color">{{ $t(`￥`) }}{{ parseFloat(orderInfo.pay_price).toFixed(2) }}</text>
+					{{ $t(savedMarketplaceFormsV1 && [0, '0'].includes(orderInfo.paid) ? '订单金额' : savedTestPayment ? '测试支付金额' : '实付款') }}：
+					<text class="money font-color">{{ $t(`￥`) }}{{ savedMarketplaceFormsV1 ? strictSavedMoney(orderInfo.pay_price) : parseFloat(orderInfo.pay_price).toFixed(2) }}</text>
 				</view>
 				<view class="actualPay acea-row row-right" v-else>
 					<view class="pay-people">
@@ -452,11 +492,23 @@
 						</view>
 					</view>
 					{{ $t(`总代付`) }}：
-					<text class="money font-color">{{ $t(`￥`) }}{{ parseFloat(orderInfo.pay_price).toFixed(2) }}</text>
+					<text class="money font-color">{{ $t(`￥`) }}{{ savedMarketplaceFormsV1 ? strictSavedMoney(orderInfo.pay_price) : parseFloat(orderInfo.pay_price).toFixed(2) }}</text>
 				</view>
 			</view>
-			<view style="height: 120rpx"></view>
-			<view class="footer acea-row row-right row-middle" v-if="isGoodsReturn == false || status.type == 9 || orderInfo.refund_type || orderInfo.is_apply_refund">
+			<view v-if="fulfillmentKind === 'legacy'" style="height: 120rpx"></view>
+			<view v-if="fulfillmentKind === 'root' && marketplaceCancelFeedback" class="marketplace-cancel-feedback" role="status">{{ marketplaceCancelFeedback }}</view>
+			<view v-if="fulfillmentKind === 'root' && [0, '0'].includes(orderInfo.paid) && [0, '0'].includes(orderInfo.is_cancel)" class="marketplace-aftersale-navigation">
+				<button class="marketplace-aftersale-navigation-button marketplace-pay-button" :disabled="!isLogin || fulfillmentLoading || !!fulfillmentError || marketplaceCancelPending" @tap="pay_open">{{$t(`选择付款方式`)}}</button>
+				<button class="marketplace-aftersale-navigation-button marketplace-order-cancel-button" :disabled="!isLogin || fulfillmentLoading || !!fulfillmentError || marketplaceCancelPending" @tap="cancelMarketplaceOrder">{{ marketplaceCancelPending ? $t('正在处理取消请求') : $t('取消订单') }}</button>
+			</view>
+			<view class="wrapper marketplace-order-actions" v-if="fulfillmentKind === 'root' && orderInfo.paid == 1 && !is_gift && isReturn != 1">
+				<button v-if="invoiceData" class="fulfillment-again" :disabled="fulfillmentLoading || !!fulfillmentError" @tap="aleartStatusChange">{{ $t('查看发票') }}</button>
+					<button class="marketplace-again-button fulfillment-again" v-if="orderInfo.paid == 1 && !is_gift && isReturn != 1"
+						:disabled="fulfillmentLoading || !!fulfillmentError || againPending || againNavigating || againGroups.length > 0" @tap="goOrderConfirm">
+						{{ againPending ? $t(`正在准备`) : againNavigating ? $t(`正在打开`) : $t(`再次购买`) }}
+					</button>
+			</view>
+			<view class="footer acea-row row-right row-middle" v-if="fulfillmentKind === 'legacy' && (isGoodsReturn == false || status.type == 9 || orderInfo.refund_type || orderInfo.is_apply_refund)">
 				<view class="more" v-if="(invoice_func || invoiceData) && orderInfo.paid && !orderInfo.refund_status" @click="more">
 					{{ $t(`更多`) }}
 					<span class="iconfont icon-xiangshang"></span>
@@ -492,7 +544,10 @@
 					<view class="bnt bg-color" v-if="status.class_status == 3 && !split.length" @click="confirmOrder()">
 						{{ $t(`确认收货`) }}
 					</view>
-					<view class="bnt bg-color" v-if="orderInfo.paid == 1 && !is_gift && isReturn != 1" @tap="goOrderConfirm">{{ $t(`再次购买`) }}</view>
+					<button class="bnt bg-color marketplace-again-button" v-if="orderInfo.paid == 1 && !is_gift && isReturn != 1"
+						:disabled="againPending || againNavigating || againGroups.length > 0" @tap="goOrderConfirm">
+						{{ againPending ? $t(`正在准备`) : againNavigating ? $t(`正在打开`) : $t(`再次购买`) }}
+					</button>
 					<view class="bnt bg-color" v-if="orderInfo.paid == 1 && is_gift != 0 && orderInfo.gift_uid == 0" @tap="giftModalShow = true">{{ $t(`送给好友`) }}</view>
 					<view
 						class="bnt bg-color"
@@ -517,6 +572,10 @@
 					</view>
 				</view>
 			</view>
+		</view>
+		<view v-if="!isReturn && (fulfillmentKind === 'root' || fulfillmentKind === 'child') && fulfillmentView && fulfillmentView.order.paid === 1" class="marketplace-aftersale-navigation marketplace-service-actions">
+			<button class="marketplace-aftersale-navigation-button" :disabled="fulfillmentLoading || !!fulfillmentError || receiptSending" @tap="openMarketplaceAftersale">售后服务</button>
+			<button class="marketplace-aftersale-navigation-button marketplace-review-navigation-button" :disabled="!isLogin || fulfillmentLoading || !!fulfillmentError || receiptSending" @tap="openMarketplaceReview">{{ fulfillmentKind === 'root' ? '商品评价' : '原订单评价' }}</button>
 		</view>
 		<home v-show="!aleartStatus && !invShow"></home>
 		<view class="mask" v-if="refund_close" @click="refund_close = false"></view>
@@ -556,23 +615,37 @@
 			@inv-change="invSub"
 			@inv-cancel="invCancel"
 		></invoice-picker>
+		<marketplace-again-store-picker :visible="againGroups.length > 1" :groups="againGroups"
+			:disabled="againNavigating" @select="selectAgainStore" @cancel="cancelAgainStore"></marketplace-again-store-picker>
 	</view>
 </template>
 
 <script>
-import { getOrderDetail, refundOrderDetail, orderAgain, orderTake, orderDel, refundOrderDel, orderCancel, refundExpress, cancelRefundOrder } from '@/api/order.js';
+import {legacyRefundImages} from '@/api/legacy-refund-materials.js';
+import PrivateEvidence from '@/components/marketplaceAftersaleEvidence/index.vue';
+
+import { getCustomerFulfillmentPackage, receiveCustomerFulfillmentPackage, getSavedOrderFulfillment, refundOrderDetail, orderAgain, orderTake, orderDel, refundOrderDel, orderCancel, refundExpress, cancelRefundOrder } from '@/api/order.js';
 import { openOrderRefundSubscribe } from '@/utils/SubscribeMessage.js';
 import { getCustomerType } from '@/api/api.js';
 import { getCustomer } from '@/utils/index.js';
 import { getUserInfo, invoiceList, makeUpinvoice } from '@/api/user.js';
 import home from '@/components/home';
+import marketplaceAgainStorePicker from '@/components/marketplaceAgainStorePicker/index.vue';
+import { parseAgainPurchase, againConfirmationUrl } from '@/utils/marketplace-again-purchase.js';
+import { storefrontMessage } from '@/utils/public-store.js';
 import orderGoods from '@/components/orderGoods';
+import marketplaceFulfillment from '@/components/marketplaceFulfillment/index.vue';
+import { readOrderFulfillment, readCustomerReceipt, readReceiptResult, receiptResultFeedback, rootOrderStatusText } from '@/utils/marketplace-fulfillment.js';
+import { prepareReceiptIntent } from '@/utils/marketplace-fulfillment-submit.js';
+import marketplaceReceipt from '@/components/marketplaceReceipt/index.vue';
 import ClipboardJS from '@/plugin/clipboard/clipboard.js';
 import { toLogin } from '@/libs/login.js';
 import { mapGetters } from 'vuex';
 // #ifdef MP
 import authorize from '@/components/Authorize';
 // #endif
+import orderFormImages from '@/mixins/marketplace-order-form-images.js';
+import legacyOrderFormImages from '@/mixins/legacy-order-form-images.js';
 import colors from '@/mixins/color';
 import invoicePicker from '../components/invoicePicker/index.vue';
 import invoiceModal from '../components/invoiceModal/index.vue';
@@ -580,23 +653,77 @@ import giftModal from '../order_pay_status/components/giftModal.vue';
 import zbCode from '@/components/zb-code/zb-code.vue';
 import { HTTP_REQUEST_URL } from '@/config/app.js';
 import { userShare } from '@/api/user.js';
+
+function strictSavedMoney(value) {
+	if (typeof value !== 'string' || value.trim() !== value || !/^(0|[1-9][0-9]*)\.[0-9]{2}$/.test(value)) {
+		throw new Error('订单金额不可用');
+	}
+	return value;
+}
+
+function addSavedMoney(left, right) {
+	left = strictSavedMoney(left).replace('.', '');
+	right = strictSavedMoney(right).replace('.', '');
+	let i = left.length - 1;
+	let j = right.length - 1;
+	let carry = 0;
+	let digits = '';
+	while (i >= 0 || j >= 0 || carry) {
+		const sum = (i >= 0 ? left.charCodeAt(i--) - 48 : 0) + (j >= 0 ? right.charCodeAt(j--) - 48 : 0) + carry;
+		digits = String.fromCharCode(48 + sum % 10) + digits;
+		carry = sum > 9 ? 1 : 0;
+	}
+	digits = (digits.replace(/^0+/, '') || '0').padStart(3, '0');
+	return digits.slice(0, -2) + '.' + digits.slice(-2);
+}
+
 export default {
-	components: {
+	components: { PrivateEvidence,
 		home,
+		marketplaceAgainStorePicker,
 		invoicePicker,
 		invoiceModal,
 		orderGoods,
+		marketplaceFulfillment,
+		marketplaceReceipt,
 		giftModal,
 		zbCode,
 		// #ifdef MP
 		authorize
 		// #endif
 	},
-	mixins: [colors],
+	mixins: [colors, orderFormImages, legacyRefundImages, legacyOrderFormImages],
 	data() {
 		return {
 			imgHost: HTTP_REQUEST_URL,
 			customForm: '', //自定义留言
+			privateFormImagesVisible: true,
+			savedMarketplaceFormGroups: [],
+			againPending: false,
+			againNavigating: false,
+			againGroups: [],
+			againGeneration: 0,
+			fulfillmentView: null,
+			fulfillmentKind: '',
+			fulfillmentLoading: false,
+			fulfillmentError: '',
+			fulfillmentPendingPage: 1,
+			fulfillmentRevision: 0,
+			fulfillmentIdentity: '',
+			marketplaceCancelPending: false,
+			marketplaceCancelFeedback: '',
+			packageEntry: false,
+			receipt: null,
+			receiptActive: true,
+			receiptReadIdentity: '',
+			receiptPending: null,
+			receiptPendingIdentity: '',
+			receiptSending: false,
+			receiptPreparing: false,
+			receiptNeedsRefresh: false,
+			receiptError: '',
+			receiptFeedback: '',
+			receiptGeneration: 0,
 			//二维码参数
 			codeShow: false,
 			cid: '1',
@@ -701,8 +828,47 @@ export default {
 			mpGiftImg: HTTP_REQUEST_URL + '/statics/images/gift_share.jpg'
 		};
 	},
-	computed: mapGetters(['isLogin']),
+	computed: {
+		legacyFormContext() { return !this.savedMarketplaceFormsV1 && this.orderInfo.id ? {kind: 'customer', orderId: this.orderInfo.id, route: this.order_id} : null; },
+		legacyFormFields() { return !this.savedMarketplaceFormsV1 ? this.orderInfo.custom_form : []; },
+		legacyFormActive() { return this.privateFormImagesVisible && !this.fulfillmentLoading && !this.fulfillmentError && !!this.legacyFormContext; },
+    legacyRefundReader() { return 'customer'; },
+    legacyRefundSource() { return this.isReturn && this.orderInfo && this.orderInfo.schema !== 2 ? this.orderInfo : null; },
+    legacyRefundVisible() { return this.privateFormImagesVisible && !this.fulfillmentLoading && !this.fulfillmentError && !!this.isReturn; },
+		...mapGetters(['isLogin']),
+		orderFormImageContext() { return this.fulfillmentKind === 'root' && this.fulfillmentView ? {kind: 'customer_order', rootId: this.fulfillmentView.order.id, route: this.order_id} : null; },
+		orderFormImageGroups() { return this.savedMarketplaceFormGroups; },
+		savedMarketplaceFormRenderGroups() {
+			return this.savedMarketplaceFormGroups.map(group => ({
+				...group,
+				renderKey: String(group.product_id) + ':' + group.definition_sha256
+			}));
+		},
+		orderFormImagesActive() { return this.privateFormImagesVisible && !this.fulfillmentLoading && !this.fulfillmentError; },
+		fulfillmentActor() { return String(this.$store.state.app.uid); },
+		receiptSessionRevision() { return this.$store.state.app.authRevision; },
+		savedMarketplaceFormsV1() {
+			const version = this.orderInfo.marketplace_trade_version;
+			return version === 1 || version === '1';
+		},
+		savedTestPayment() {
+			return this.savedMarketplaceFormsV1 && this.orderInfo.pay_type === 'marketplace_test';
+		}
+	},
+	watch: {
+		fulfillmentActor() {
+			this.clearSavedFulfillment();
+			if (this.isLogin && this.order_id) this.getOrderInfo(1);
+		},
+		receiptSessionRevision() {
+			if (!this.packageEntry && this.fulfillmentKind !== 'child' && !this.receiptPending && !this.marketplaceCancelPending && !this.marketplaceCancelFeedback) return;
+			this.clearSavedFulfillment();
+			if (this.isLogin && this.order_id) this.getOrderInfo(1);
+		},
+		isLogin(value) { if (!value) this.clearSavedFulfillment(); }
+	},
 	onLoad: function (options) {
+		this.packageEntry = options.fulfillment_package === '1';
 		if (options.order_id) {
 			this.$set(this, 'order_id', options.order_id);
 			this.isReturn = options.isReturn;
@@ -713,10 +879,13 @@ export default {
 	},
 
 	onShow() {
+		this.privateFormImagesVisible = true;
+		this.againNavigating = false;
 		if (this.isLogin) {
 			this.getOrderInfo();
 			this.getUserInfo();
 			this.getCustomerType();
+			// #ifdef MP-WEIXIN
 			let opt = wx.getEnterOptionsSync();
 			if (opt.scene == '1038' && opt.referrerInfo.appId == 'wxef277996acc166c3') {
 				// 代表从收银台小程序返回
@@ -741,12 +910,32 @@ export default {
 					}
 				}
 			}
+			// #endif
 		} else {
 			toLogin();
 		}
 	},
 	onHide: function () {
+		this.privateFormImagesVisible = false; this.closeOrderFormImages();
+		uni.hideLoading();
+		this.fulfillmentRevision++;
+		this.fulfillmentLoading = false;
 		this.isClose = true;
+		this.againGeneration++;
+		this.againPending = false;
+		this.againNavigating = false;
+		this.againGroups = [];
+	},
+	onUnload() {
+		this.privateFormImagesVisible = false; this.closeOrderFormImages();
+		this.receiptActive = false; this.receiptGeneration++; this.receiptPending = null;
+		uni.hideLoading();
+		this.fulfillmentRevision++;
+		this.fulfillmentLoading = false;
+		this.againGeneration++;
+		this.againPending = false;
+		this.againNavigating = false;
+		this.againGroups = [];
 	},
 	onReady: function () {
 		// #ifdef H5
@@ -795,6 +984,9 @@ export default {
 	},
 	// #endif
 	methods: {
+		rootOrderStatusText,
+		strictSavedMoney,
+		addSavedMoney,
 		// #ifdef H5
 		// 微信分享；
 		setOpenShare: function () {
@@ -920,7 +1112,7 @@ export default {
 		 */
 		pay_open: function () {
 			uni.navigateTo({
-				url: `/pages/goods/cashier/index?order_id=${this.orderInfo.order_id}&from_type=order`
+				url: `/pages/goods/cashier/index?order_id=${encodeURIComponent(this.orderInfo.order_id)}&from_type=order${this.savedMarketplaceFormsV1 ? '&marketplace=1' : ''}`
 			});
 			// this.pay_close = true;
 			// this.pay_order_id = this.orderInfo.order_id;
@@ -948,7 +1140,9 @@ export default {
 		 */
 		getUserInfo: function () {
 			let that = this;
+			const actor = this.$store.state.app.uid;
 			getUserInfo().then((res) => {
+				if (actor !== this.$store.state.app.uid || !this.isLogin) return;
 				that.userInfo = res.data;
 				// #ifdef H5
 				that.payMode[2].number = res.data.now_money;
@@ -966,8 +1160,160 @@ export default {
 		 * 获取订单详细信息
 		 *
 		 */
-		getOrderInfo: function () {
+		clearSavedFulfillment() {
+			this.marketplaceCancelPending = false; this.marketplaceCancelFeedback = '';
+			this.receiptGeneration++; this.receipt = null; this.receiptReadIdentity = '';
+			this.receiptPending = null; this.receiptPendingIdentity = ''; this.receiptSending = false;
+			this.receiptPreparing = false; this.receiptNeedsRefresh = false; this.receiptError = ''; this.receiptFeedback = '';
+			uni.hideLoading();
+			this.fulfillmentRevision++;
+			this.fulfillmentIdentity = '';
+			this.fulfillmentView = null;
+			this.fulfillmentKind = '';
+			this.fulfillmentLoading = false;
+			this.fulfillmentError = '';
+			this.fulfillmentPendingPage = 1;
+			this.orderInfo = { help_info: {}, system_store: {}, _status: {} };
+			this.cartInfo = [];
+			this.status = {};
+			this.savedMarketplaceFormGroups = [];
+			this.customForm = [];
+			this.againGeneration++;
+			this.againPending = false;
+			this.againNavigating = false;
+			this.againGroups = [];
+			this.invoiceData = null;
+			this.invoice_func = false;
+			this.special_invoice = false;
+			this.aleartStatus = false;
+			this.invShow = false;
+			this.moreBtn = false;
+			this.giftModalShow = false;
+			this.giftData = null;
+			this.giftModalData = null;
+			this.userInfo = {};
+			this.is_gift = 0;
+			this.isGoodsReturn = false;
+		},
+		receiptIdentity() { return String(this.$store.state.app.uid) + ':' + String(this.$store.state.app.authRevision) + ':' + this.order_id; },
+		receiptCurrent(identity) { return this.receiptActive && this.isLogin && identity === this.receiptIdentity(); },
+		async getReceiptInfo() {
+			if (!this.receiptActive || this.isReturn || !this.isLogin) return false;
+			const identity = this.receiptIdentity(); const revision = ++this.fulfillmentRevision;
+			this.fulfillmentLoading = true; this.fulfillmentError = '';
+			uni.showLoading({ title: this.$t('正在加载中') });
+			try {
+				const response = await getCustomerFulfillmentPackage(this.order_id);
+				if (revision !== this.fulfillmentRevision || !this.receiptCurrent(identity)) return false;
+				const data = readCustomerReceipt(response.data, this.order_id); const child = data.package;
+				this.receipt = data; this.receiptReadIdentity = identity;
+				if (this.receiptNeedsRefresh && this.receiptFeedback) this.receiptFeedback = this.receiptFeedback.replace(/，最新资料尚未读回，请重新加载$/, '');
+				this.receiptNeedsRefresh = false;
+				this.fulfillmentView = { kind: 'child', order: child, package: child }; this.fulfillmentKind = 'child';
+				this.orderInfo = child; this.cartInfo = []; this.pid = child.root_order_id; this.status = {}; this.system_store = {};
+				this.invoiceData = null; this.savedMarketplaceFormGroups = []; this.customForm = []; this.isGoodsReturn = false;
+				return true;
+			} catch (error) {
+				if (revision === this.fulfillmentRevision && this.receiptCurrent(identity))
+					this.fulfillmentError = typeof error === 'string' ? error : (error && (error.message || error.msg) || '包裹读取失败，请重试');
+				return false;
+			} finally {
+				if (revision === this.fulfillmentRevision && this.receiptCurrent(identity)) { this.fulfillmentLoading = false; uni.hideLoading(); }
+			}
+		},
+		confirmReceipt(draft) {
+			if (this.receiptPending || this.receiptSending || this.receiptPreparing || this.fulfillmentLoading || this.fulfillmentError
+				|| this.receiptNeedsRefresh || this.receiptReadIdentity !== this.receiptIdentity() || !this.isLogin) return;
+			const identity = this.receiptIdentity(); const generation = this.receiptGeneration; const receipt = this.receipt;
+			let intent;
+			try { intent = prepareReceiptIntent(this.receipt, draft); }
+			catch (error) { this.receiptError = error && error.message || '请核对本次收货选择'; return; }
+			this.receiptPreparing = true; this.receiptError = '';
+			uni.showModal({
+				title: '确认本次收货',
+				content: '包裹 ' + intent.childNo + '，本次确认 ' + intent.quantity + ' 件。请确认这些商品已实际收到。',
+				confirmText: '确认提交', cancelText: '返回核对',
+				success: result => {
+					if (generation !== this.receiptGeneration || !this.receiptCurrent(identity)) return;
+					this.receiptPreparing = false;
+					if (!result.confirm) return;
+					if (this.receipt !== receipt || this.fulfillmentLoading || this.fulfillmentError || this.receiptReadIdentity !== identity) {
+						this.receiptError = '收货资料已刷新，请重新选择本次范围'; return;
+					}
+					this.receiptPending = intent; this.receiptPendingIdentity = identity; this.receiptFeedback = '';
+					this.sendReceipt();
+				},
+				fail: () => {
+					if (generation === this.receiptGeneration && this.receiptCurrent(identity)) {
+						this.receiptPreparing = false; this.receiptError = '确认窗口未完成，请重新核对';
+					}
+				}
+			});
+		},
+		async sendReceipt() {
+			const intent = this.receiptPending;
+			if (!intent || this.receiptPendingIdentity !== this.receiptIdentity() || !this.receiptActive || !this.isLogin
+				|| this.receiptSending || this.fulfillmentLoading) return;
+			const identity = this.receiptIdentity(); const generation = ++this.receiptGeneration;
+			this.receiptSending = true; this.receiptError = '';
+			try {
+				if (intent.childNo !== this.order_id || intent.wire !== JSON.stringify(intent.body)) throw new Error('本次请求保存内容不一致');
+				const response = await receiveCustomerFulfillmentPackage(intent.childNo, intent.body);
+				if (generation !== this.receiptGeneration || !this.receiptCurrent(identity) || this.receiptPending !== intent) return;
+				const result = readReceiptResult(response.data, intent);
+				this.receiptPending = null; this.receiptNeedsRefresh = true;
+				this.receiptFeedback = receiptResultFeedback(result);
+				const refreshed = await this.getReceiptInfo();
+				if (!refreshed && this.receiptNeedsRefresh && generation === this.receiptGeneration && this.receiptCurrent(identity))
+					this.receiptFeedback += '，最新资料尚未读回，请重新加载';
+			} catch (error) {
+				if (generation === this.receiptGeneration && this.receiptCurrent(identity) && this.receiptPending === intent)
+					this.receiptError = '本次提交结果尚未确认。' + (typeof error === 'string' ? error : (error && (error.message || error.msg) || '请重试本次请求'));
+			} finally { if (generation === this.receiptGeneration && this.receiptCurrent(identity)) this.receiptSending = false; }
+		},
+		changeFulfillmentPage(page) {
+			if (this.fulfillmentKind === 'root' && !this.fulfillmentLoading) this.getOrderInfo(page);
+		},
+		openMarketplaceAftersale() {
+			if (this.fulfillmentLoading || this.fulfillmentError || this.receiptSending || !this.fulfillmentView || !['root', 'child'].includes(this.fulfillmentKind)) return;
+			const id = this.fulfillmentKind === 'root' ? this.fulfillmentView.order.id : this.fulfillmentView.package.root_order_id;
+			if (!Number.isSafeInteger(id) || id < 1 || id > 2147483647) return;
+			uni.navigateTo({ url: '/pages/goods/marketplace_aftersale/index?root_id=' + id });
+		},
+		openMarketplaceReview() {
+			if (!this.isLogin || this.fulfillmentLoading || this.fulfillmentError || this.receiptSending || !this.fulfillmentView || !['root', 'child'].includes(this.fulfillmentKind)) return;
+			if (this.fulfillmentKind === 'child') {
+				const number = this.fulfillmentView.package.root_order_no;
+				if (typeof number !== 'string' || !number) return;
+				uni.navigateTo({ url: '/pages/goods/order_details/index?order_id=' + encodeURIComponent(number) });
+				return;
+			}
+			const id = this.fulfillmentView.order.id;
+			if (!Number.isSafeInteger(id) || id < 1 || id > 2147483647) return;
+			uni.navigateTo({ url: '/pages/goods/marketplace_review/index?root_id=' + id });
+		},
+		retryFulfillment() { this.getOrderInfo(this.fulfillmentPendingPage); },
+		viewFulfillmentPackage(child) {
+			if (this.fulfillmentLoading || this.fulfillmentError || this.fulfillmentKind !== 'root' || !this.fulfillmentView.children ||
+				!this.fulfillmentView.children.list.some(row => row.id === child.id && row.order_id === child.order_id)) return;
+			uni.navigateTo({ url: '/pages/goods/order_details/index?fulfillment_package=1&order_id=' + encodeURIComponent(child.order_id) });
+		},
+		getOrderInfo: function (page) {
+			if (!this.isReturn && (this.packageEntry || this.fulfillmentKind === 'child')) return this.getReceiptInfo();
 			let that = this;
+			const identity = String(this.$store.state.app.uid) + ':' + this.order_id;
+			if (identity !== this.fulfillmentIdentity) {
+				this.fulfillmentView = null;
+				this.fulfillmentKind = '';
+				this.fulfillmentIdentity = identity;
+				this.marketplaceCancelPending = false;
+				this.marketplaceCancelFeedback = '';
+			}
+			const revision = ++this.fulfillmentRevision;
+			const requestedPage = page === undefined ? (this.fulfillmentView && this.fulfillmentView.children ? this.fulfillmentView.children.page : 1) : page;
+			this.fulfillmentPendingPage = requestedPage;
+			this.fulfillmentLoading = true;
+			this.fulfillmentError = '';
 			uni.showLoading({
 				title: this.$t(`正在加载中`)
 			});
@@ -975,10 +1321,33 @@ export default {
 			if (that.isReturn) {
 				obj = refundOrderDetail(this.order_id);
 			} else {
-				obj = getOrderDetail(this.order_id);
+				obj = getSavedOrderFulfillment(this.order_id, requestedPage, 20);
 			}
 			obj
 				.then((res) => {
+					if (revision !== this.fulfillmentRevision || identity !== String(this.$store.state.app.uid) + ':' + this.order_id || !this.isLogin) return;
+					const view = that.isReturn ? { kind: 'legacy', order: res.data } : readOrderFulfillment(res.data, true);
+					if (view.kind === 'child') { this.packageEntry = true; return this.getReceiptInfo(); }
+					if (view.kind !== 'legacy') {
+						if ((view.kind === 'root' && view.order.order_id !== this.order_id) || (view.kind === 'child' && view.package.order_id !== this.order_id)) throw new Error('订单身份不一致，请重新加载');
+						if (view.kind === 'root') this.applySavedCustomForm(view.order);
+						this.orderInfo = view.order;
+						this.cartInfo = view.kind === 'root' ? view.order.cartInfo : [];
+						this.pid = view.kind === 'root' ? view.order.pid : view.package.root_order_id;
+						this.evaluate = 0;
+						this.system_store = view.kind === 'root' ? view.order.system_store : {};
+						this.invoiceData = view.kind === 'root' ? view.order.invoice : null;
+						this.isGoodsReturn = false;
+						this.status = {};
+						this.fulfillmentView = view;
+						this.fulfillmentKind = view.kind;
+						this.fulfillmentLoading = false;
+						uni.hideLoading();
+						return;
+					}
+					this.fulfillmentKind = 'legacy';
+					this.fulfillmentView = view;
+					this.fulfillmentLoading = false;
 					if (res.data.pid && res.data.pid == -1) {
 						that.$util.Tips(
 							{
@@ -990,14 +1359,7 @@ export default {
 					let _type = res.data._status._type;
 					uni.hideLoading();
 					that.$set(that, 'orderInfo', res.data);
-					//处理自定义留言非必填项的数据展示
-					let arr = [];
-					that.orderInfo.custom_form.map((i) => {
-						if (i.value != '') {
-							arr.push(i);
-						}
-					});
-					that.$set(that, 'customForm', arr);
+					that.applySavedCustomForm(that.orderInfo);
 					that.$set(that, 'cartInfo', res.data.cartInfo);
 					that.$set(that, 'pid', res.data.pid);
 					that.$set(that, 'split', res.data.split);
@@ -1082,7 +1444,11 @@ export default {
 					that.getOrderStatus();
 				})
 				.catch((err) => {
+					if (revision !== this.fulfillmentRevision || identity !== String(this.$store.state.app.uid) + ':' + this.order_id || !this.isLogin) return;
+					this.fulfillmentLoading = false;
+					this.fulfillmentError = typeof err === 'string' ? err : (err && err.message || '订单读取失败，请重试');
 					uni.hideLoading();
+					if (!that.isReturn) return;
 					that.$util.Tips(
 						{
 							title: err
@@ -1192,10 +1558,53 @@ export default {
 			});
 		},
 		// #endif
+		applySavedCustomForm(order) {
+			this.customForm = [];
+			this.savedMarketplaceFormGroups = [];
+			const version = order.marketplace_trade_version;
+			if (version === 1 || version === '1') {
+				// This is a saved public snapshot, not editable definitions. Keep its original hash and indexes.
+				const labels = ['text', 'number', 'email', 'data', 'time', 'id', 'phone', 'img'];
+				if (!Array.isArray(order.custom_form)) throw new Error(this.$t(`订单表单信息不完整`));
+				this.savedMarketplaceFormGroups = order.custom_form.map(group => {
+					if (!group || !/^[1-9][0-9]*$/.test(String(group.product_id)) || typeof group.product_name !== 'string' ||
+						typeof group.definition_sha256 !== 'string' || !/^[0-9a-f]{64}$/.test(group.definition_sha256) ||
+						!Array.isArray(group.fields)) throw new Error(this.$t(`订单表单信息不完整`));
+					const fields = group.fields.map(field => {
+						if (!field || typeof field.field_index !== 'number' || field.field_index % 1 !== 0 ||
+							field.field_index < 0 || field.field_index > 9 || typeof field.title !== 'string' ||
+							!labels.includes(field.label) || typeof field.status !== 'boolean' ||
+							(field.label === 'img' ? !Array.isArray(field.value) || field.value.some(image => typeof image !== 'string') :
+								typeof field.value !== 'string')) throw new Error(this.$t(`订单表单信息不完整`));
+						return {field_index: field.field_index, title: field.title, label: field.label, status: field.status,
+							value: Array.isArray(field.value) ? field.value.slice() : field.value};
+					}).filter(field => field.value !== '' && !(Array.isArray(field.value) && field.value.length === 0));
+					return {product_id: group.product_id, product_name: group.product_name,
+						definition_sha256: group.definition_sha256, fields};
+				}).filter(group => group.fields.length);
+				return;
+			}
+			if (version !== undefined && version !== null && version !== 0 && version !== '0') {
+				throw new Error(this.$t(`订单表单版本暂不可用`));
+			}
+			// Retain the historical flat display rule and copy path.
+			let arr = [];
+			order.custom_form.map((i) => {
+				if (i.value != '') arr.push(i);
+			});
+			this.customForm = arr;
+		},
+		savedMarketplaceFormText() {
+			return this.savedMarketplaceFormGroups.map(group => group.product_name + '\n' + group.fields.map(field =>
+				(field.field_index + 1) + '. ' + field.title + '：' +
+				(Array.isArray(field.value) ? field.value.join('\n') : field.value)).join('\n')).join('\n\n');
+		},
 		copyText(text) {
 			let str = '';
 			if (text) {
 				str = text;
+			} else if (this.savedMarketplaceFormsV1) {
+				str = this.savedMarketplaceFormText();
 			} else {
 				this.customForm.map((e) => {
 					if (e.label !== 'img') {
@@ -1262,20 +1671,46 @@ export default {
 		 *
 		 */
 		goOrderConfirm: function () {
-			let that = this;
-			orderAgain(that.orderInfo.order_id)
-				.then((res) => {
-					return uni.navigateTo({
-						url: '/pages/goods/order_confirm/index?new=1&cartId=' + res.data.cateId
-					});
-				})
-				.catch((err) => {
-					return that.$util.Tips({
-						title: err
-					});
-				});
+			if (this.againPending || this.againNavigating || this.againGroups.length) return;
+			this.againPending = true;
+			const generation = this.againGeneration;
+			orderAgain(this.orderInfo.order_id).then(res => {
+				if (generation !== this.againGeneration) return;
+				this.againPending = false;
+				const purchase = parseAgainPurchase(res.data);
+				if (purchase.legacyUrl) return this.openAgainConfirmation(purchase.legacyUrl);
+				if (purchase.groups.length === 1) return this.openAgainConfirmation(againConfirmationUrl(purchase.groups[0]));
+				this.againGroups = purchase.groups;
+			}).catch(error => {
+				if (generation !== this.againGeneration) return;
+				this.againPending = false;
+				if (generation === this.againGeneration) this.$util.Tips({title: storefrontMessage(error)});
+			});
+		},
+		selectAgainStore(merId) {
+			if (this.againPending || this.againNavigating) return;
+			const group = this.againGroups.find(row => row.mer_id === merId);
+			if (!group) return;
+			const url = againConfirmationUrl(group);
+			this.againGroups = [];
+			this.openAgainConfirmation(url);
+		},
+		cancelAgainStore() {
+			this.againGroups = [];
+		},
+		openAgainConfirmation(url) {
+			if (this.againNavigating) return;
+			this.againNavigating = true;
+			uni.navigateTo({
+				url,
+				fail: () => {
+					this.againNavigating = false;
+					this.$util.Tips({title: this.$t(`页面暂未打开，请稍后再试`)});
+				}
+			});
 		},
 		confirmOrder(orderId) {
+			if (this.fulfillmentKind !== 'legacy' || this.savedMarketplaceFormsV1) return;
 			let that = this;
 			// #ifdef MP
 			if (wx.openBusinessView && this.orderInfo.order_shipping_open && this.orderInfo.trade_no && this.orderInfo.uid == this.orderInfo.pay_uid) {
@@ -1307,6 +1742,7 @@ export default {
 			// #endif
 		},
 		defaultTake(orderId) {
+			if (this.fulfillmentKind !== 'legacy' || this.savedMarketplaceFormsV1) return;
 			let that = this;
 			uni.showModal({
 				title: that.$t(`确认收货`),
@@ -1384,6 +1820,45 @@ export default {
 				}
 			});
 		},
+		cancelMarketplaceOrder() {
+			if (!this.isLogin || this.isReturn == 1 || this.fulfillmentKind !== 'root' || this.fulfillmentLoading || this.fulfillmentError ||
+				this.marketplaceCancelPending || ![0, '0'].includes(this.orderInfo.paid) || ![0, '0'].includes(this.orderInfo.is_cancel)) return;
+			const orderNo = this.orderInfo.order_id;
+			if (typeof orderNo !== 'string' || !orderNo) return;
+			const identity = this.receiptIdentity();
+			const sameOrder = () => this.receiptCurrent(identity) && this.order_id === orderNo;
+			this.marketplaceCancelPending = true;
+			this.marketplaceCancelFeedback = '';
+			uni.showModal({
+				title: this.$t('取消订单'),
+				content: this.$t('确认取消这张未付款订单？取消后将释放本单占用的库存。'),
+				confirmText: this.$t('确认取消'),
+				cancelText: this.$t('保留订单'),
+				success: async (res) => {
+					if (!sameOrder()) return;
+					if (!res.confirm) { this.marketplaceCancelPending = false; return; }
+					if (this.isReturn == 1 || this.fulfillmentKind !== 'root' || this.fulfillmentLoading || this.fulfillmentError ||
+						![0, '0'].includes(this.orderInfo.paid) || ![0, '0'].includes(this.orderInfo.is_cancel)) {
+						this.marketplaceCancelPending = false; this.getOrderInfo(); return;
+					}
+					try {
+						await orderCancel(orderNo);
+						if (sameOrder()) this.marketplaceCancelFeedback = this.$t('取消请求已处理，请以最新订单状态为准。');
+					} catch (error) {
+						if (sameOrder()) this.marketplaceCancelFeedback = typeof error === 'string' ? error :
+							(error && (error.msg || error.message)) || this.$t('取消结果未确认，请重新读取订单状态。');
+					} finally {
+						if (sameOrder()) { this.marketplaceCancelPending = false; this.getOrderInfo(); }
+					}
+				},
+				fail: () => {
+					if (sameOrder()) {
+						this.marketplaceCancelPending = false;
+						this.marketplaceCancelFeedback = this.$t('未打开取消确认，请重试。');
+					}
+				}
+			});
+		},
 		cancelOrder() {
 			let self = this;
 			uni.showModal({
@@ -1424,6 +1899,10 @@ export default {
 };
 </script>
 <style scoped lang="scss">
+.fulfillment-again { display: flex; align-items: center; justify-content: center; box-sizing: border-box; max-width: 100%; min-width: 160rpx; min-height: 44px; height: auto; margin: 0; padding: 14rpx 28rpx; border: 1rpx solid #ccc; border-radius: 50rpx; color: #333; background: #fff; font-size: 26rpx; line-height: 1.4; text-align: center; white-space: normal; }
+.fulfillment-again::after { border: 0; }
+.fulfillment-again[disabled] { color: #999; border-color: #ddd; background: #f5f5f5; }
+.order-details .marketplace-order-actions { display: flex; justify-content: flex-end; align-items: stretch; flex-wrap: wrap; gap: 18rpx; }
 .refund-tip {
 	font-size: 24rpx;
 	margin-top: 10rpx;
@@ -2443,6 +2922,47 @@ export default {
 	margin-left: auto;
 }
 
+.marketplace-saved-form-product + .marketplace-saved-form-product {
+	border-top: 1rpx solid #eee;
+	margin-top: 28rpx;
+	padding-top: 28rpx;
+}
+
+.marketplace-saved-form-product-name {
+	font-weight: 600;
+	word-break: break-all;
+}
+
+.marketplace-saved-form-value {
+	color: #868686;
+	word-break: break-all;
+	white-space: pre-wrap;
+}
+
+.marketplace-saved-form-copy {
+	box-sizing: border-box;
+	width: 100%;
+	max-width: 100%;
+	min-height: 64rpx;
+	margin: 24rpx 0 0;
+	padding: 10rpx 20rpx;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	text-align: center;
+	font-family: inherit;
+	font-size: 26rpx;
+	line-height: 1.4;
+	color: #333;
+	background-color: #fff;
+	border: 1rpx solid #666;
+	border-radius: 3rpx;
+}
+
+.marketplace-saved-form-copy::after {
+	border: 0;
+}
+
 .upload .pictrue {
 	display: inline-block;
 	margin: 22rpx 17rpx 20rpx 0;
@@ -2451,6 +2971,8 @@ export default {
 	color: #bbb;
 }
 
+.upload .legacy-form-picture { vertical-align: top; }
+.legacy-form-image-note { display: block; font-size: 24rpx; line-height: 1.5; color: #666; overflow-wrap: anywhere; }
 .upload .pictrue image {
 	width: 100%;
 	height: 100%;
@@ -2500,5 +3022,35 @@ export default {
 	position: absolute;
 	bottom: 40000rpx;
 	right: 30000rpx;
+}
+</style>
+<style scoped lang="scss">
+.marketplace-aftersale-navigation { box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: stretch; justify-content: flex-end; gap: 18rpx; width: 100%; min-width: 0; margin-top: 12rpx; padding: 24rpx 30rpx; background: #fff; }
+.marketplace-aftersale-navigation-button { box-sizing: border-box; display: flex; align-items: center; justify-content: center; flex: 0 1 auto; min-width: 160rpx; max-width: 100%; min-height: 44px; height: auto; margin: 0; padding: 14rpx 28rpx; border: 1rpx solid #ccc; border-radius: 50rpx; color: #333; background: #fff; font-size: 26rpx; line-height: 1.4; text-align: center; white-space: normal; }
+.marketplace-aftersale-navigation-button::after { border: 0; }
+.marketplace-pay-button { border-color: var(--view-theme, #e93323); color: #fff; background: var(--view-theme, #e93323); }
+.marketplace-aftersale-navigation-button[disabled] { color: #999; border-color: #ddd; background: #f5f5f5; }
+.marketplace-service-actions { padding-bottom: calc(24rpx + env(safe-area-inset-bottom)); }
+.marketplace-cancel-feedback { box-sizing: border-box; width: 100%; padding: 12px 30rpx; color: #555; font-size: 26rpx; line-height: 1.6; overflow-wrap: anywhere; }
+.order-details .footer button.marketplace-again-button {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	box-sizing: border-box;
+	min-width: 0;
+	max-width: 100%;
+	height: auto;
+	min-height: 60rpx;
+	margin: 0;
+	padding: 8rpx 16rpx;
+	line-height: 1.4;
+	text-align: center;
+	white-space: normal;
+}
+.order-details .footer button.marketplace-again-button::after {
+	border: 0;
+}
+.order-details .footer .bnt ~ button.marketplace-again-button {
+	margin-left: 18rpx;
 }
 </style>

@@ -9,6 +9,39 @@
 // +----------------------------------------------------------------------
 
 import request from "@/utils/request.js";
+import { fulfillmentPageQuery, fulfillmentChildNumber } from "@/utils/marketplace-fulfillment.js";
+
+export function getCombinedCheckoutAvailability() {
+	return request.get("order/combined/availability");
+}
+
+export function confirmCombinedCheckout(data) {
+	return request.post("order/combined/confirm", data);
+}
+
+export function createCombinedCheckout(orderNo) {
+	return request.post("order/combined/" + encodeURIComponent(orderNo) + "/create", {
+		idempotency_key: "h5-combined-create:" + orderNo,
+	});
+}
+
+export function payCombinedCheckout(orderNo) {
+	return request.post("order/combined/" + encodeURIComponent(orderNo) + "/pay", {
+		idempotency_key: "h5-combined-pay:" + orderNo,
+	});
+}
+
+export function cancelCombinedCheckout(orderNo) {
+	return request.post("order/combined/" + encodeURIComponent(orderNo) + "/cancel", {});
+}
+
+export function getCombinedCheckout(orderNo) {
+	return request.get("order/combined/" + encodeURIComponent(orderNo));
+}
+
+export function getCombinedOrders() {
+	return request.get("order/combined");
+}
 
 /**
  * 获取购物车列表
@@ -90,6 +123,15 @@ export function orderComment(data) {
  */
 export function orderPay(data) {
 	return request.post('order/pay', data);
+}
+
+/** Testing capability and payment remain bound to the authenticated owner on the server. */
+export function getOrderTestPaymentOptions(orderNo) {
+	return request.get('order/' + encodeURIComponent(orderNo) + '/test-payment');
+}
+
+export function payOrderWithTestDriver(orderNo, paymentIdem) {
+	return request.post('order/' + encodeURIComponent(orderNo) + '/test-payment', { payment_idem: paymentIdem });
 }
 
 /**
@@ -240,7 +282,17 @@ export function getCouponsOrderPrice(price, data) {
  * 
  */
 export function orderCreate(key, data) {
-	return request.post('order/create/' + key, data);
+	return request.post('order/create/' + encodeURIComponent(key), data);
+}
+
+/** Read only: result for the caller's actual confirmation; not_found does not close a request. */
+export function orderConfirmation(key) {
+	return request.post('order/confirmation/' + encodeURIComponent(key), {});
+}
+
+/** Full V1 preview for the same owner/key; never creates or extends a confirmation. */
+export function orderConfirmationRestore(key, data) {
+	return request.post('order/confirmation/' + encodeURIComponent(key) + '/restore', data);
 }
 
 /**
@@ -250,7 +302,7 @@ export function orderCreate(key, data) {
  * @returns {*}
  */
 export function postOrderComputed(key, data) {
-	return request.post("order/computed/" + key, data);
+	return request.post("order/computed/" + encodeURIComponent(key), data);
 }
 
 /**
@@ -400,4 +452,18 @@ export function getInvoiceLink(id) {
  */
 export function orderReceiveGift(orderId, data) {
 	return request.post("order/receive_gift/" + orderId, data);
+}
+
+/** Read one saved order and its independent fulfillment page. */
+export async function getSavedOrderFulfillment(uni, page = 1, limit = 20) {
+  if (typeof uni !== 'string' || !uni || uni.length > 128) throw new Error('订单号不可用');
+  return request.get('order/detail/' + encodeURIComponent(uni), fulfillmentPageQuery(page, limit));
+}
+
+/** Dedicated, actually authenticated customer package endpoints; no actor fields. */
+export function getCustomerFulfillmentPackage(childNo) {
+  return Promise.resolve().then(() => request.get('order/fulfillment/packages/' + encodeURIComponent(fulfillmentChildNumber(childNo))));
+}
+export function receiveCustomerFulfillmentPackage(childNo, body) {
+  return Promise.resolve().then(() => request.post('order/fulfillment/packages/' + encodeURIComponent(fulfillmentChildNumber(childNo)) + '/receipt', body));
 }

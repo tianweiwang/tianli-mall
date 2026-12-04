@@ -14,11 +14,12 @@ namespace app\services\system\admin;
 
 use app\dao\system\admin\AdminAuthDao;
 use app\services\BaseServices;
-use app\services\other\CacheServices;
-use crmeb\exceptions\AuthException;
-use crmeb\services\CacheService;
-use crmeb\utils\JwtAuth;
-use Firebase\JWT\ExpiredException;
+use crmeb\exceptions\AuthSessionException;
+use crmeb\exceptions\AuthUnavailableException;
+use crmeb\services\auth\AuthTokenV2;
+use crmeb\services\auth\AuthSessionStore;
+use crmeb\services\auth\CredentialStamp;
+use crmeb\services\AuthConfigGuard;
 
 /**
  * admin授权service
@@ -46,80 +47,70 @@ class AdminAuthServices extends BaseServices
      * @throws \think\db\exception\DbException
      * @throws \think\db\exception\ModelNotFoundException
      */
-    public function parseToken(string $token, string $msg = '登录已过期,请重新登录'): array
+    public function parseToken(string $token, string $msg = '登录已过期,请重新登录', ?array &$verifiedSession = null): array
     {
-        /** @var CacheService $cacheService */
-        $cacheService = app()->make(CacheService::class);
-
+        $verifiedSession = null;
         if (!$token || $token === 'undefined') {
-            throw new AuthException($msg, [], 401);
-        }
-        /** @var JwtAuth $jwtAuth */
-        $jwtAuth = app()->make(JwtAuth::class);
-        //设置解析token
-        [$id, $type, $pwd] = $jwtAuth->parseToken($token);
-
-        //检测token是否过期
-        $md5Token = md5($token);
-        if (!$cacheService->has($md5Token) || !$cacheService->get($md5Token, '', NULL, 'admin')) {
-            $this->authFailAfter($id, $type);
-            throw new AuthException($msg, [], 401);
+            throw new AuthSessionException();
         }
 
-        //验证token
-        try {
-            $jwtAuth->verifyToken();
-        } catch (\Throwable $e) {
-            if (!request()->isCli()) {
-                $cacheService->delete($md5Token);
+        // Only this call's validated identity is retained in the local scope.
+        // AuthTokenV2 invokes the reader after signature/schema/app checks.
+        $adminInfo = null;
+        $validatedSession = AuthTokenV2::fromConfig()->verify('adminapi', $token, function (string $id) use (&$adminInfo): string {
+            try {
+                $adminInfo = $this->dao->get($id);
+            } catch (\Throwable $error) {
+                throw new AuthUnavailableException();
             }
-            $this->authFailAfter($id, $type);
-            throw new AuthException($msg, [], 401);
-        }
-
-        //获取管理员信息
-        $adminInfo = $this->dao->get($id);
-        if (!$adminInfo || !$adminInfo->id) {
-            if (!request()->isCli()) {
-                $cacheService->delete($md5Token);
+            if (!$adminInfo || !$adminInfo->id || (int)$adminInfo->is_del !== 0
+                || (int)$adminInfo->status !== 1) {
+                throw new AuthSessionException();
             }
-            $this->authFailAfter($id, $type);
-            throw new AuthException($msg, [], 401);
-        }
-        if ($pwd !== '' && $pwd !== md5($adminInfo->pwd)) {
-            throw new AuthException($msg, [], 401);
-        }
+            return (string)$adminInfo->pwd;
+        });
 
-        $adminInfo->type = $type;
-        return $adminInfo->hidden(['pwd', 'is_del', 'status'])->toArray();
+        $adminInfo->type = 'admin';
+        $result = $adminInfo->hidden(['pwd', 'is_del', 'status'])->toArray();
+        $verifiedSession = $validatedSession;
+        return $result;
     }
 
-    /**
-     * token验证失败后事件
-     */
-    protected function authFailAfter($id, $type)
+    /** Read only the still-current binding captured from a verified PC scan issuer. */
+    public function verifyProductMediaScanIssuer(array $binding): void
     {
         try {
-            $postData = request()->post();
-            $rule = trim(strtolower(request()->rule()->getRule()));
-            $method = trim(strtolower(request()->method()));
-            //添加商品退出后事件
-            if ($rule === 'product/product/<id>' && $method === 'post') {
-                $this->saveProduct($id, $postData);
+            $keys = array_keys($binding);
+            sort($keys, SORT_STRING);
+            if ($keys !== ['epoch', 'fingerprint', 'id', 'sid', 'version']) throw new AuthUnavailableException();
+            foreach (['id', 'sid', 'version', 'fingerprint', 'epoch'] as $field) {
+                if (!is_string($binding[$field])) throw new AuthUnavailableException();
             }
-        } catch (\Throwable $e) {
+            $id = $binding['id'];
+            if (preg_match('/\A[1-9][0-9]{0,9}\z/D', $id) !== 1
+                || (strlen($id) === 10 && strcmp($id, '4294967295') > 0)
+                || preg_match('/\A[a-f0-9]{32}\z/D', $binding['sid']) !== 1
+                || preg_match('/\A[a-f0-9]{32}\z/D', $binding['version']) !== 1
+                || preg_match('/\A[a-f0-9]{64}\z/D', $binding['fingerprint']) !== 1
+                || preg_match('/\A[A-Za-z0-9._-]{1,128}\z/D', $binding['epoch']) !== 1) throw new AuthUnavailableException();
+            $config = AuthConfigGuard::authConfig();
+            if ($binding['epoch'] !== $config['session_epoch']) throw new AuthSessionException();
+            $admin = $this->dao->get($id);
+            if (!$admin || (string)$admin->id !== $id || (int)$admin->is_del !== 0
+                || (int)$admin->status !== 1) throw new AuthSessionException();
+            $digest = (string)$admin->pwd;
+            if ($digest === '') throw new AuthSessionException();
+            $stamp = CredentialStamp::for('adminapi', $id, $digest);
+            $store = AuthSessionStore::fromConfig();
+            if ($store->epoch() !== $config['session_epoch']) throw new AuthUnavailableException();
+            $store->verify('adminapi', $binding['sid'], $id,
+                $config['apps']['adminapi']['type'], $config['apps']['adminapi']['audience'],
+                $binding['version'], $binding['fingerprint'], $stamp);
+        } catch (AuthSessionException|AuthUnavailableException $error) {
+            throw $error;
+        } catch (\Throwable $error) {
+            throw new AuthUnavailableException();
         }
     }
 
-    /**
-     * 保存提交数据
-     * @param $adminId
-     * @param $postData
-     */
-    protected function saveProduct($adminId, $postData)
-    {
-        /** @var CacheServices $cacheService */
-        $cacheService = app()->make(CacheServices::class);
-        $cacheService->setDbCache($adminId . '_product_data', $postData, 68400);
-    }
 }

@@ -38,17 +38,18 @@
     >
       <el-table-column type="expand">
         <template slot-scope="scope">
-          <expandRow :row="scope.row"></expandRow>
+          <div v-if="isSavedMarketplaceV1(scope.row)" class="saved-list-note">已保存订单，仅供查看，请打开详情查看实际保存信息。</div>
+          <expandRow v-else :row="scope.row"></expandRow>
         </template>
       </el-table-column>
-      <el-table-column type="selection" width="55"> </el-table-column>
+      <el-table-column type="selection" :selectable="canSelectLegacyRow" width="55"> </el-table-column>
       <el-table-column label="订单号 | 类型" width="200">
         <template slot-scope="scope">
           <div>{{ scope.row.order_id }}</div>
           <div class="pink_name" :style="{ color: scope.row.color }">{{ scope.row.pink_name }}</div>
           <span v-if="scope.row.is_del === 1" style="color: #ed4014; display: block">用户已删除</span>
           <span v-if="scope.row.is_cancel === 1 && scope.row.is_del === 0" style="color: #ed4014; display: block"
-            >用户已取消</span
+            >{{ isSavedMarketplaceV1(scope.row) ? '订单已取消' : '用户已取消' }}</span
           >
           <span v-if="scope.row.refund_type === 6" style="color: #ed4014; display: block">订单已退款</span>
         </template>
@@ -111,6 +112,8 @@
       </el-table-column>
       <el-table-column label="订单状态" min-width="100">
         <template slot-scope="scope">
+          <div v-if="scope.row.schema === 2" class="pt5">{{ savedFulfillmentState(scope.row) }}</div>
+          <template v-else>
           <div v-html="scope.row.status_name.status_name" class="pt5"></div>
           <div v-if="!scope.row.is_all_refund && scope.row.refund.length" class="trip">部分退款中</div>
           <div
@@ -131,10 +134,18 @@
               </div>
             </template>
           </div>
+          </template>
         </template>
       </el-table-column>
       <el-table-column label="操作" fixed="right" width="170">
         <template slot-scope="scope">
+          <div v-if="isSavedMarketplaceV1(scope.row)" class="saved-list-actions">
+            <span class="saved-list-note" v-if="scope.row.fulfillment_summary">已发 {{ scope.row.fulfillment_summary.shipped }} / 已收 {{ scope.row.fulfillment_summary.received }} 件 · {{ scope.row.fulfillment_summary.child_count }} 个包裹</span>
+            <span class="saved-list-note" v-else>{{ normalUnpaidText(scope.row) || '履约资料暂不可用' }}</span>
+            <span class="saved-list-note" v-if="scope.row.schema === 2">未发取消 {{ scope.row.fulfillment_summary.cancelled_unshipped }} 件 · 已退件 {{ scope.row.fulfillment_summary.returned_accepted }} 件 · 暂停发货 {{ scope.row.aftersale.pending_cancel_quantity }} 件 · 待处理退件 {{ scope.row.aftersale.pending_return_quantity }} 件</span>
+            <el-button type="text" @click="changeMenu(scope.row, '2')">详情</el-button>
+          </div>
+          <template v-else>
           <a v-db-click @click="changeMenu(scope.row, '2')">详情</a>
           <el-divider direction="vertical" />
           <a
@@ -230,16 +241,20 @@
               </el-dropdown-menu>
             </el-dropdown>
           </template>
+          </template>
         </template>
       </el-table-column>
     </el-table>
+    <div v-if="listError" class="fulfillment-list-error" role="alert"><p>{{ listError }}</p><el-button class="fulfillment-retry" :disabled="loading" @click="getList">重新加载</el-button></div>
     <div class="acea-row row-right page">
       <pagination v-if="total" :total="total" :page.sync="page.page" :limit.sync="page.limit" @pagination="getList" />
     </div>
     <!-- 编辑 退款 退积分 不退款-->
     <edit-from ref="edits" :FromData="FromData" @submitFail="submitFail"></edit-from>
     <!-- 详情 -->
-    <details-from ref="details" :orderDatalist="orderDatalist" :orderId="orderId"></details-from>
+    <details-from ref="details" :orderDatalist="orderDatalist" :orderId="orderId" :fulfillment-view="fulfillmentView"
+      :fulfillment-loading="fulfillmentLoading" :fulfillment-error="fulfillmentError" @fulfillment-page="changeFulfillmentPage"
+      @fulfillment-retry="retryFulfillment" @fulfillment-package="viewFulfillmentPackage" @fulfillment-parent="viewFulfillmentParent" @detail-close="clearFulfillment"></details-from>
     <!-- 备注 -->
     <order-remark ref="remarks" :orderId="orderId" @submitFail="submitFail"></order-remark>
     <!-- 取消寄件 -->
@@ -348,7 +363,7 @@ import printJS from 'print-js';
 import {
   orderList,
   getOrdeDatas,
-  getDataInfo,
+  getPlatformFulfillmentDetail,
   getRefundFrom,
   getnoRefund,
   refundIntegral,
@@ -362,6 +377,7 @@ import {
 import { mapState, mapMutations } from 'vuex';
 import editFrom from '../../../../components/from/from';
 import detailsFrom from '../handle/orderDetails';
+import { readPlatformFulfillment, rootOrderStatusText, normalUnpaidFulfillmentText } from './fulfillmentPackages.vue';
 import orderRemark from '../handle/orderRemark';
 import orderSend from '../handle/orderSend';
 import orderRefund from '../handle/orderRefund';
@@ -424,6 +440,14 @@ export default {
       data: [],
       FromData: null,
       orderDatalist: null,
+      fulfillmentView: null,
+      fulfillmentLoading: false,
+      fulfillmentError: '',
+      fulfillmentPendingPage: 1,
+      fulfillmentRevision: 0,
+      fulfillmentOrderId: null,
+      listError: '',
+      listRevision: 0,
       // modalTitleSs: '',
       selectedIds: [], //选中合并项的id
       currentTab: 'null',
@@ -448,6 +472,7 @@ export default {
     };
   },
   computed: {
+    fulfillmentActor() { const info = this.$store.state.userInfo.userInfo; return info ? String(info.id) : ''; },
     ...mapState('order', [
       'orderPayType',
       'orderStatus',
@@ -467,13 +492,22 @@ export default {
     this.getList();
     this.getToken();
   },
+  beforeDestroy() { this.fulfillmentRevision++; this.listRevision++; },
   watch: {
+    fulfillmentActor() { this.clearFulfillment(); this.listRevision++; this.orderList = []; this.loading = false; this.getList(1); },
+    '$route.fullPath'() { this.clearFulfillment(); this.listRevision++; this.orderList = []; this.loading = false; this.getList(1); },
     orderType: function () {
       this.page.page = 1;
       this.getList();
     },
   },
   methods: {
+    savedFulfillmentState(item) { return rootOrderStatusText(item); },
+    normalUnpaidText: normalUnpaidFulfillmentText,
+    isSavedMarketplaceV1(row) {
+      return !!row && (row.marketplace_trade_version === 1 || row.marketplace_trade_version === '1');
+    },
+    canSelectLegacyRow(row) { return !this.isSavedMarketplaceV1(row); },
     ...mapMutations('order', ['getOrderStatus', 'onChangeTabs', 'getIsDel', 'getisDelIdListl']),
     batchShipment() {},
     beforeUpload(file) {
@@ -481,6 +515,7 @@ export default {
     },
     // 操作
     changeMenu(row, name) {
+      if (this.isSavedMarketplaceV1(row) && name !== '2') return;
       this.orderId = row.id;
       switch (name) {
         case '1':
@@ -612,6 +647,7 @@ export default {
       }
     },
     shipmentClear(row) {
+      if (this.isSavedMarketplaceV1(row)) return;
       this.orderId = row.id;
       this.$refs.shipment.modals = true;
     },
@@ -634,6 +670,9 @@ export default {
     getList(res) {
       this.page.page = res === 1 ? 1 : this.page.page;
       this.loading = true;
+      this.listError = '';
+      const revision = ++this.listRevision;
+      const actor = this.fulfillmentActor;
       orderList({
         page: this.page.page,
         limit: this.page.limit,
@@ -645,25 +684,29 @@ export default {
         type: this.orderType === 0 ? '' : this.orderType,
       })
         .then(async (res) => {
-          let data = res.data;
+          if (revision !== this.listRevision || actor !== this.fulfillmentActor) return;
+          const data = res.data;
+          if (!data || !Array.isArray(data.data) || !Number.isSafeInteger(data.count) || data.count < 0) throw new Error('订单列表资料不可用');
+          data.data.forEach(row => { const view = readPlatformFulfillment(row); if (view.kind === 'child') throw new Error('订单列表资料不可用'); });
           this.orderList = data.data;
-          this.orderCards = data.stat;
+          if (Object.prototype.hasOwnProperty.call(data, 'stat')) this.orderCards = data.stat;
           this.total = data.count;
           this.$nextTick(() => {
             //确保dom加载完毕
             this.setChecked();
           });
-          this.$emit('on-changeCards', data.stat);
+          if (Object.prototype.hasOwnProperty.call(data, 'stat')) this.$emit('on-changeCards', data.stat);
           this.loading = false;
         })
         .catch((res) => {
+          if (revision !== this.listRevision || actor !== this.fulfillmentActor) return;
           this.loading = false;
-          this.$message.error(res.msg);
+          this.listError = typeof res === 'string' ? res : (res && (res.message || res.msg) || '订单读取失败，请重试');
         });
     },
     handleSelectRow(selection) {
       let ids = [];
-      selection.map((e) => {
+      selection.filter(row => this.canSelectLegacyRow(row)).map((e) => {
         ids.push(e.id);
       });
       this.selectedIds = ids;
@@ -673,19 +716,19 @@ export default {
       });
     },
     setChecked() {
-      //将new Set()转化为数组
+      // Preserve the selected legacy IDs as an array.
       let ids = [...this.selectedIds];
       this.getisDelIdListl(ids);
       // 找到绑定的table的ref对应的dom，找到table的objData对象，objData保存的是当前页的数据
       let objData = this.$refs.table.objData;
       for (let index in objData) {
-        if (this.selectedIds.has(objData[index].id)) {
+        if (this.canSelectLegacyRow(objData[index]) && this.selectedIds.includes(objData[index].id)) {
           objData[index]._isChecked = true;
         }
       }
     },
     isDel(selection) {
-      if (selection.findIndex((target) => target.is_del === 0) == -1) {
+      if (selection.filter(row => this.canSelectLegacyRow(row)).findIndex((target) => target.is_del === 0) == -1) {
         this.getIsDel(1);
       } else {
         this.getIsDel(0);
@@ -693,10 +736,12 @@ export default {
     },
     // 编辑
     edit(row) {
+      if (this.isSavedMarketplaceV1(row)) return;
       this.getOrderData(row.id);
     },
     // 删除单条订单
     delOrder(row, data) {
+      if (this.isSavedMarketplaceV1(row)) return;
       if (row.is_del === 1) {
         this.$modalSure(data)
           .then((res) => {
@@ -722,23 +767,54 @@ export default {
         });
     },
     // 获取详情表单数据
-    getData(id) {
-      getDataInfo(id)
-        .then(async (res) => {
-          this.$refs.details.modals = true;
-          this.orderDatalist = res.data;
-          if (this.orderDatalist.orderInfo.refund_reason_wap_img) {
-            try {
-              this.orderDatalist.orderInfo.refund_reason_wap_img = JSON.parse(
-                this.orderDatalist.orderInfo.refund_reason_wap_img,
-              );
-            } catch (e) {
-              this.orderDatalist.orderInfo.refund_reason_wap_img = [];
-            }
+    clearFulfillment() {
+      if (this.$refs.details) this.$refs.details.modals = false;
+      this.fulfillmentRevision++;
+      this.fulfillmentLoading = false;
+      this.fulfillmentView = null;
+      this.fulfillmentError = '';
+      this.fulfillmentOrderId = null;
+      this.orderDatalist = null;
+    },
+    changeFulfillmentPage(page) { if (!this.fulfillmentLoading && this.fulfillmentView && this.fulfillmentView.kind === 'root') this.getData(this.fulfillmentOrderId, page); },
+    retryFulfillment() { if (this.fulfillmentOrderId !== null) this.getData(this.fulfillmentOrderId, this.fulfillmentPendingPage); },
+    viewFulfillmentPackage(child) {
+      const view = this.fulfillmentView;
+      if (this.fulfillmentLoading || this.fulfillmentError || !view || view.kind !== 'root' || !view.children || !view.children.list.some(row => row.id === child.id)) return;
+      this.getData(child.id);
+    },
+    viewFulfillmentParent() {
+      if (!this.fulfillmentLoading && !this.fulfillmentError && this.fulfillmentView && this.fulfillmentView.kind === 'child') this.getData(this.fulfillmentView.order.root_order_id);
+    },
+    getData(id, page = 1) {
+      if (String(id) !== String(this.fulfillmentOrderId)) { this.fulfillmentView = null; this.orderDatalist = null; }
+      this.fulfillmentOrderId = id;
+      this.fulfillmentPendingPage = page;
+      this.fulfillmentLoading = true;
+      this.fulfillmentError = '';
+      const revision = ++this.fulfillmentRevision;
+      const actor = this.fulfillmentActor;
+      this.$refs.details.modals = true;
+      getPlatformFulfillmentDetail(id, page, 20)
+        .then(res => {
+          if (revision !== this.fulfillmentRevision || actor !== this.fulfillmentActor || String(id) !== String(this.fulfillmentOrderId)) return;
+          const data = res.data;
+          if (!data || !data.orderInfo || !data.userInfo) throw new Error('订单资料不可用');
+          const view = readPlatformFulfillment(data.orderInfo, true);
+          if (String(view.order.id) !== String(id)) throw new Error('订单身份不一致，请重新加载');
+          if (view.kind === 'legacy' && data.orderInfo.refund_reason_wap_img) {
+            try { data.orderInfo.refund_reason_wap_img = JSON.parse(data.orderInfo.refund_reason_wap_img); }
+            catch (error) { data.orderInfo.refund_reason_wap_img = []; }
           }
+          this.orderDatalist = data;
+          this.fulfillmentView = view;
+          this.orderId = Number(id);
+          this.fulfillmentLoading = false;
         })
-        .catch((res) => {
-          this.$message.error(res.msg);
+        .catch(error => {
+          if (revision !== this.fulfillmentRevision || actor !== this.fulfillmentActor) return;
+          this.fulfillmentLoading = false;
+          this.fulfillmentError = typeof error === 'string' ? error : (error && (error.message || error.msg) || '订单读取失败，请重试');
         });
     },
     submitSuccess() {
@@ -780,6 +856,7 @@ export default {
     },
     // 发送货
     sendOrder(row) {
+      if (this.isSavedMarketplaceV1(row)) return;
       if (row.user_address) {
         this.$refs.send.userSendmsg = {
           real_name: row.real_name,
@@ -801,6 +878,7 @@ export default {
     },
     // 配送信息表单数据
     delivery(row) {
+      if (this.isSavedMarketplaceV1(row)) return;
       getDistribution(row.id)
         .then(async (res) => {
           this.FromData = res.data;
@@ -812,6 +890,7 @@ export default {
     },
     // 核销订单
     bindWrite(row) {
+      if (this.isSavedMarketplaceV1(row)) return;
       let self = this;
       this.$msgbox({
         title: '提示',
@@ -994,6 +1073,12 @@ export default {
 </script>
 
 <style lang="scss" scoped>
+.fulfillment-list-error { padding: 16px; background: #fef0f0; color: #9b3232; overflow-wrap: anywhere; }
+.fulfillment-retry { display: flex; align-items: center; justify-content: center; box-sizing: border-box; max-width: 100%; min-width: 0; min-height: 44px; height: auto; margin: 0; padding: 10px 16px; line-height: 1.4; white-space: normal; text-align: center; }
+.saved-list-actions { flex-wrap: wrap; min-width: 0; gap: 6px; }
+.saved-list-actions .saved-list-note { overflow-wrap: anywhere; }
+.saved-list-note { color: #666; font-size: 12px; line-height: 1.5; }
+.saved-list-actions { display: flex; align-items: center; justify-content: center; gap: 8px; }
 ::v-deep .el-upload,
 ::v-deep .el-upload-dragger {
   width: 100%;

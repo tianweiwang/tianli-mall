@@ -12,11 +12,16 @@
 namespace app\services\order;
 
 use app\dao\order\StoreOrderDao;
+use app\dao\marketplace\order\MarketplaceOrderDao;
 use app\jobs\AutoCommentJob;
 use app\services\activity\combination\StorePinkServices;
 use app\services\activity\coupon\StoreCouponUserServices;
 use app\services\activity\seckill\StoreSeckillServices;
 use app\services\BaseServices;
+use app\services\marketplace\order\MarketplaceCartSelection;
+use app\services\marketplace\order\MarketplaceOrderCancelServices;
+use app\services\marketplace\order\MarketplaceOrderSnapshotProjection as SavedOrder;
+use app\services\marketplace\order\MarketplaceTradePolicy;
 use app\services\other\PosterServices;
 use app\services\other\QrcodeServices;
 use app\services\other\UploadService;
@@ -37,6 +42,7 @@ use app\services\user\UserLevelServices;
 use app\services\wechat\WechatUserServices;
 use crmeb\exceptions\AdminException;
 use crmeb\exceptions\ApiException;
+use crmeb\exceptions\AuthUnavailableException;
 use crmeb\exceptions\PayException;
 use crmeb\services\app\MiniProgramService;
 use crmeb\services\CacheService;
@@ -47,6 +53,7 @@ use crmeb\services\SystemConfigService;
 use crmeb\utils\Arr;
 use Guzzle\Http\EntityBody;
 use think\facade\Log;
+use crmeb\services\RuntimeLog;
 
 /**
  * Class StoreOrderServices
@@ -97,24 +104,18 @@ class StoreOrderServices extends BaseServices
      * @throws \think\db\exception\DbException
      * @throws \think\db\exception\ModelNotFoundException
      */
-    public function getOrderList(array $where, array $field = ['*'], array $with = [])
+    public function assertLegacyOrderSelection(array $where):void
     {
+        if($this->dao->hasNonLegacyOrderSelection($where))throw new ApiException('当前操作尚未适配多商户订单');
+    }
+
+    public function getOrderList(array $where, array $field = ['*'], array $with = [], string $marketplaceScope = '', int $viewerUid = 0)
+    {
+        $viewer=SavedOrder::listViewer($marketplaceScope,$viewerUid);
         [$page, $limit] = $this->getPageValue();
-        $data = $this->dao->getOrderList($where, $field, $page, $limit, $with);
-        $count = $this->dao->count($where, false);
-        $data = $this->tidyOrderList($data);
-        foreach ($data as &$item) {
-            $refund_num = array_sum(array_column($item['refund'], 'refund_num'));
-            $cart_num = 0;
-            $vipTruePrice = 0;
-            foreach ($item['_info'] as $items) {
-                $cart_num += $items['cart_info']['cart_num'];
-                $vipTruePrice = bcadd((string)$vipTruePrice, bcmul((string)$items['cart_info']['vip_truePrice'], (string)$items['cart_info']['cart_num'], 2), 2);
-            }
-            $item['total_price'] = bcadd($item['total_price'], $vipTruePrice, 2);
-            $item['is_all_refund'] = $refund_num == $cart_num;
-            $item['pay_price'] = (float)$item['pay_price'];
-        }
+        $data = $this->dao->getOrderList($where, $field, $page, $limit, $with, 'add_time DESC,id DESC', $viewer);
+        $count = $this->dao->countVisibleMarketplaceList($where,$viewer);
+        $data=$this->formatSelectedPlatformOrders($data,$marketplaceScope,$viewer);
         return compact('data', 'count');
     }
 
@@ -128,11 +129,275 @@ class StoreOrderServices extends BaseServices
      * @throws \think\db\exception\DbException
      * @throws \think\db\exception\ModelNotFoundException
      */
-    public function getOrderApiList(array $where, array $field = ['*'], array $with = [])
+    public function getOrderApiList(array $where, array $field = ['*'], array $with = [], string $marketplaceScope = '', int $viewerUid = 0, bool $legacyOnly = false)
     {
+        $viewer=SavedOrder::listViewer($marketplaceScope,$viewerUid);
         [$page, $limit] = $this->getPageValue();
-        $data = $this->dao->getOrderList($where, $field, $page, $limit, $with);
+        $data = $this->dao->getOrderList($where, $field, $page, $limit, $with, 'add_time DESC,id DESC', $viewer, $legacyOnly);
+        return $this->formatSelectedCustomerOrders($data,$marketplaceScope,$viewer);
+    }
+
+    /** Fixed authenticated customer read; an internal snapshot plan never becomes the response. */
+    public function readCustomerOrderPage(int $actualUid,array $query):array
+    {
+        [$page,$limit]=$this->getPageValue();
+        $plan=app()->make(\app\services\marketplace\order\MarketplaceOrderFulfillmentServices::class)->readCustomerPage($actualUid,$query,$page,$limit);
+        return $this->finishSelectedOrderPage($plan,'customer_page','customer_list');
+    }
+
+    public function readPlatformOrderPage(int $actualAdminId,array $query):array
+    {
+        [$page,$limit]=$this->getPageValue();
+        $plan=app()->make(\app\services\marketplace\order\MarketplaceOrderFulfillmentServices::class)->readPlatformPage($actualAdminId,$query,$page,$limit);
+        return ['data'=>$this->finishSelectedOrderPage($plan,'platform_page','platform_list'),'count'=>$plan['count']];
+    }
+
+    /** Page and limit are the existing Wap service's actual getPageValue results. */
+    public function readMobileOrderPage(int $actualUid,array $query,int $page,int $limit):array
+    {
+        $plan=app()->make(\app\services\marketplace\order\MarketplaceOrderFulfillmentServices::class)->readMobilePage($actualUid,$query,$page,$limit);
+        return $this->finishSelectedOrderPage($plan,'mobile_page','mobile_list');
+    }
+
+    public function readCustomerOrderDetail(StoreOrderEconomizeServices $services,string $uni,int $actualUid,mixed $childrenPage=1,mixed $childrenLimit=20):array
+    {
+        $plan=app()->make(\app\services\marketplace\order\MarketplaceOrderFulfillmentServices::class)->readCustomerRoot($actualUid,$uni,$childrenPage,$childrenLimit);
+        $slot=$this->selectedOrderDetailSlot($plan,'customer_root');
+        if($slot===null)throw new ApiException('商品不存在');
+        if(!$slot['legacy'])return $this->finishSavedOrderImages($slot['dto'],'customer_detail');
+        $models=$this->dao->materializeSelectedLegacyOrders([$slot['header']],'customer_detail');
+        return $this->formatSelectedOrderDetail($services,$models[0],$actualUid);
+    }
+
+    public function readMobileOrderDetail(StoreOrderEconomizeServices $services,string $uni,int $actualUid,mixed $childrenPage=1,mixed $childrenLimit=20):array
+    {
+        $plan=app()->make(\app\services\marketplace\order\MarketplaceOrderFulfillmentServices::class)->readMobileRoot($actualUid,$uni,$childrenPage,$childrenLimit);
+        $slot=$this->selectedOrderDetailSlot($plan,'mobile_root');
+        if($slot===null)throw new ApiException('商品不存在');
+        if(!$slot['legacy'])return $this->finishSavedOrderImages($slot['dto'],'mobile_detail');
+        $models=$this->dao->materializeSelectedLegacyOrders([$slot['header']],'mobile_detail');
+        $data=$this->formatSelectedOrderDetail($services,$models[0],0);
+        $data['nickname']=app()->make(UserServices::class)->value(['uid'=>$data['uid']],'nickname');
+        return $data;
+    }
+
+    /** Only actual missing facts map to the original controller's two fail responses. */
+    public function readPlatformOrderDetail(int $actualAdminId,int|string $actualPk,mixed $childrenPage=1,mixed $childrenLimit=20):array|false|null
+    {
+        $plan=app()->make(\app\services\marketplace\order\MarketplaceOrderFulfillmentServices::class)->readPlatformRoot($actualAdminId,$actualPk,$childrenPage,$childrenLimit);
+        $slot=$this->selectedOrderDetailSlot($plan,'platform_root');
+        if($plan['detail']['state']==='BUYER_NOT_FOUND')return false;
+        if($slot===null)return null;
+        if(!$slot['legacy'])return ['orderInfo'=>$this->finishSavedOrderImages($slot['dto'],'platform_detail'),'userInfo'=>$plan['detail']['user_info']];
+        $models=$this->dao->materializeSelectedLegacyOrders([$slot['header']],'platform_detail');
+        return $this->formatSelectedPlatformOrder($models[0]);
+    }
+
+    /** The fixed package plan is complete before the existing image engine is allowed to run. */
+    public function readCustomerPackageForReceipt(int $actualUid,string $childNo):array
+    {
+        $plan=app()->make(\app\services\marketplace\order\MarketplaceOrderFulfillmentServices::class)->readCustomerPackage($actualUid,$childNo);
+        $slot=$this->selectedOrderDetailSlot($plan,'customer_package');
+        if($slot===null||$slot['legacy'])throw new AuthUnavailableException();$data=$slot['dto'];
+        \app\dao\marketplace\order\MarketplaceOrderFulfillmentDao::keys($data,['package','allowed_actions','receipt_selection']);
+        $data['package']=$this->finishSavedFulfillmentChildImages($data['package']);return $data;
+    }
+
+    private function selectedOrderPlan(array $plan,string $kind):void
+    {
+        \app\dao\marketplace\order\MarketplaceOrderFulfillmentDao::keys($plan,['kind','slots','count','detail']);
+        if($plan['kind']!==$kind||!is_array($plan['slots'])||!array_is_list($plan['slots'])
+            ||!is_int($plan['count'])||$plan['count']<0)throw new AuthUnavailableException();
+        $seen=[];
+        foreach($plan['slots'] as$slot){
+            if(!is_array($slot))throw new AuthUnavailableException();
+            \app\dao\marketplace\order\MarketplaceOrderFulfillmentDao::keys($slot,['id','legacy','header','dto']);
+            if(!is_int($slot['id'])||$slot['id']<1||$slot['id']>4294967295||isset($seen[$slot['id']])||!is_bool($slot['legacy']))throw new AuthUnavailableException();
+            $seen[$slot['id']]=true;
+            if($slot['legacy']){
+                if(!is_array($slot['header'])||$slot['dto']!==null||!array_key_exists('marketplace_trade_version',$slot['header'])
+                    ||!MarketplaceTradePolicy::savedOrderIsLegacy($slot['header'])||(string)$slot['header']['id']!==(string)$slot['id'])throw new AuthUnavailableException();
+            }elseif($slot['header']!==null||!is_array($slot['dto']))throw new AuthUnavailableException();
+        }
+    }
+
+    private function finishSelectedOrderPage(array $plan,string $kind,string $view):array
+    {
+        $this->selectedOrderPlan($plan,$kind);if($plan['detail']!==null)throw new AuthUnavailableException();
+        $headers=[];
+        foreach($plan['slots'] as$slot)if($slot['legacy'])$headers[]=$slot['header'];
+        $models=$this->dao->materializeSelectedLegacyOrders($headers,$view);$legacy=[];
+        foreach($models as$model)$legacy[]=$model->toArray();
+        if($view==='customer_list')$legacy=$this->formatSelectedCustomerOrders($legacy);
+        elseif($view==='platform_list')$legacy=$this->formatSelectedPlatformOrders($legacy);
+        elseif($view==='mobile_list')$legacy=$this->formatSelectedMobileOrders($legacy);
+        else throw new AuthUnavailableException();
+        if(count($legacy)!==count($headers))throw new AuthUnavailableException();
+        $list=[];$index=0;
+        foreach($plan['slots'] as$slot){
+            if($slot['legacy'])$list[]=$legacy[$index++];
+            else $list[]=$this->finishSavedOrderImages($slot['dto'],$view);
+        }
+        return $list;
+    }
+
+    private function selectedOrderDetailSlot(array $plan,string $kind):?array
+    {
+        $this->selectedOrderPlan($plan,$kind);
+        if(!is_array($plan['detail']))throw new AuthUnavailableException();
+        \app\dao\marketplace\order\MarketplaceOrderFulfillmentDao::keys($plan['detail'],['state','user_info']);
+        $state=$plan['detail']['state'];
+        if(!in_array($state,['FOUND','ROOT_NOT_FOUND','BUYER_NOT_FOUND'],true))throw new AuthUnavailableException();
+        if($state!=='FOUND'){
+            if($plan['slots']!==[]||$plan['count']!==0||$plan['detail']['user_info']!==null
+                ||($state==='BUYER_NOT_FOUND'&&$kind!=='platform_root'))throw new AuthUnavailableException();
+            return null;
+        }
+        if(count($plan['slots'])!==1||$plan['count']!==1)throw new AuthUnavailableException();
+        return $plan['slots'][0];
+    }
+
+    /** All storage/config/cache/thumbnail work happens after successful owned commit. */
+    private function finishSavedOrderImages(array $dto,string $view):array
+    {
+        $schema=$dto['schema']??null;$scope=$dto['scope']??null;
+        if($schema===2||in_array($scope,['marketplace_order_aftersale_v1','marketplace_fulfillment_child_aftersale_v1'],true)){
+            return $this->finishSavedAftersaleOrderImages($dto,$view);
+        }
+        if((array_key_exists('schema',$dto)||array_key_exists('scope',$dto))
+            &&($schema!==1||$scope!=='marketplace_fulfillment_child_v1'))throw new AuthUnavailableException();
+        $images=[];
+        foreach(['cartInfo','refund_cartInfo','cart_info'] as$key)if(array_key_exists($key,$dto)){
+            foreach($dto[$key] as&$cart)$cart=$this->finishSavedOrderCartImage($cart,$images);
+            unset($cart);
+        }
+        if(array_key_exists('_info',$dto)){
+            foreach($dto['_info'] as&$wrapper)$wrapper['cart_info']=$this->finishSavedOrderCartImage($wrapper['cart_info'],$images);
+            unset($wrapper);
+        }
+        if(in_array($view,['customer_detail','mobile_detail'],true)&&array_key_exists('avatar',$dto))$dto['avatar']=set_file_url($dto['avatar']);
+        if(isset($dto['fulfillment_children'])&&is_array($dto['fulfillment_children'])){
+            foreach($dto['fulfillment_children']['list'] as&$child)$child=$this->finishSavedFulfillmentChildImages($child);
+            unset($child);
+        }
+        if(($dto['scope']??null)==='marketplace_fulfillment_child_v1')$dto=$this->finishSavedFulfillmentChildImages($dto);
+        return $dto;
+    }
+
+    private function finishSavedOrderCartImage(array $cart,array &$images):array
+    {
+        if(!isset($cart['productInfo'])||!is_array($cart['productInfo'])||!isset($cart['id'])||!is_string($cart['id'])||$cart['id']==='')throw new AuthUnavailableException();
+        $key='c:'.$cart['id'];
+        $source=$cart['productInfo'];
+        if(isset($images[$key])){
+            if($images[$key]['source']!==$source)throw new AuthUnavailableException();
+            $cart['productInfo']=$images[$key]['display'];return $cart;
+        }
+        $product=$source;
+        if(isset($product['attrInfo']))$product['attrInfo']=get_thumb_water($product['attrInfo']);
+        $product=get_thumb_water($product);
+        $images[$key]=['source'=>$source,'display'=>$product];$cart['productInfo']=$product;return $cart;
+    }
+
+    private function finishSavedFulfillmentChildImages(array $child):array
+    {
+        if(($child['schema']??null)===2||($child['scope']??null)==='marketplace_fulfillment_child_aftersale_v1'){
+            return $this->finishSavedAftersaleFulfillmentChildImages($child);
+        }
+        if(($child['schema']??null)!==1)throw new AuthUnavailableException();
+        if(($child['scope']??null)!=='marketplace_fulfillment_child_v1'||!isset($child['items'])||!is_array($child['items']))throw new AuthUnavailableException();
+        foreach($child['items'] as&$item){
+            if(!is_array($item)||!isset($item['image'])||!is_string($item['image']))throw new AuthUnavailableException();
+            $image=get_thumb_water(['image'=>$item['image']]);
+            if(!is_array($image)||!array_key_exists('image',$image)||!is_string($image['image']))throw new AuthUnavailableException();
+            $item['image']=$image['image'];
+        }unset($item);
+        return $child;
+    }
+
+    /** S2 display images only; aftersale values and private evidence references are never image inputs. */
+    private function finishSavedAftersaleOrderImages(array $dto,string $view):array
+    {
+        if(($dto['schema']??null)!==2)throw new AuthUnavailableException();
+        if(($dto['scope']??null)==='marketplace_fulfillment_child_aftersale_v1'){
+            return $this->finishSavedAftersaleFulfillmentChildImages($dto);
+        }
+        if(($dto['scope']??null)!=='marketplace_order_aftersale_v1'||($dto['marketplace_trade_version']??null)!==1
+            ||!in_array($view,['customer_list','customer_detail','platform_list','platform_detail','mobile_list','mobile_detail'],true)){
+            throw new AuthUnavailableException();
+        }
+        $images=[];
+        foreach(['cartInfo','refund_cartInfo','cart_info'] as$key)if(array_key_exists($key,$dto)){
+            if(!is_array($dto[$key]))throw new AuthUnavailableException();
+            foreach($dto[$key] as&$cart){
+                if(!is_array($cart))throw new AuthUnavailableException();
+                $cart=$this->finishSavedOrderCartImage($cart,$images);
+            }unset($cart);
+        }
+        if(array_key_exists('_info',$dto)){
+            if(!is_array($dto['_info']))throw new AuthUnavailableException();
+            foreach($dto['_info'] as&$wrapper){
+                if(!is_array($wrapper)||!isset($wrapper['cart_info'])||!is_array($wrapper['cart_info']))throw new AuthUnavailableException();
+                $wrapper['cart_info']=$this->finishSavedOrderCartImage($wrapper['cart_info'],$images);
+            }unset($wrapper);
+        }
+        if(in_array($view,['customer_detail','mobile_detail'],true)&&array_key_exists('avatar',$dto))$dto['avatar']=set_file_url($dto['avatar']);
+        if(array_key_exists('fulfillment_children',$dto)){
+            if(!is_array($dto['fulfillment_children'])||!isset($dto['fulfillment_children']['list'])
+                ||!is_array($dto['fulfillment_children']['list'])||!array_is_list($dto['fulfillment_children']['list']))throw new AuthUnavailableException();
+            foreach($dto['fulfillment_children']['list'] as&$child){
+                if(!is_array($child))throw new AuthUnavailableException();
+                $child=$this->finishSavedAftersaleFulfillmentChildImages($child);
+            }unset($child);
+        }
+        return $dto;
+    }
+
+    private function finishSavedAftersaleFulfillmentChildImages(array $child):array
+    {
+        if(($child['schema']??null)!==2||($child['scope']??null)!=='marketplace_fulfillment_child_aftersale_v1'
+            ||($child['marketplace_trade_version']??null)!==1||!isset($child['items'])||!is_array($child['items'])
+            ||!array_is_list($child['items']))throw new AuthUnavailableException();
+        foreach($child['items'] as&$item){
+            if(!is_array($item)||!isset($item['image'])||!is_string($item['image']))throw new AuthUnavailableException();
+            $image=get_thumb_water(['image'=>$item['image']]);
+            if(!is_array($image)||!array_key_exists('image',$image)||!is_string($image['image']))throw new AuthUnavailableException();
+            $item['image']=$image['image'];
+        }unset($item);
+        return $child;
+    }
+
+    /** Original selected platform list formatter; relations/cache/thumb reads remain after commit. */
+    private function formatSelectedPlatformOrders(array $data,string $marketplaceScope='',?int $viewer=null):array
+    {
+        $data = $this->tidyOrderList($data);
         foreach ($data as &$item) {
+            if($marketplaceScope!=='' && !array_key_exists('marketplace_trade_version',$item))throw new AuthUnavailableException();
+            $publicV1=$marketplaceScope!=='' && !MarketplaceTradePolicy::savedOrderIsLegacy($item);
+            $refund_num = array_sum(array_column($item['refund'], 'refund_num'));
+            $cart_num = 0;
+            $vipTruePrice = 0;
+            foreach ($item['_info'] as $items) {
+                $cart_num += $items['cart_info']['cart_num'];
+                $vipTruePrice = bcadd((string)$vipTruePrice, bcmul((string)$items['cart_info']['vip_truePrice'], (string)$items['cart_info']['cart_num'], 2), 2);
+            }
+            if(!$publicV1)$item['total_price'] = bcadd($item['total_price'], $vipTruePrice, 2);
+            $item['is_all_refund'] = $refund_num == $cart_num;
+            if($publicV1){
+                if($viewer!==null && (string)$item['uid']!==(string)$viewer)throw new AuthUnavailableException();
+                $item=SavedOrder::orderListRow($item,$marketplaceScope);
+            }else $item['pay_price'] = (float)$item['pay_price'];
+        }
+        return $data;
+    }
+
+    /** Original selected customer list formatter, without any root selection. */
+    private function formatSelectedCustomerOrders(array $data,string $marketplaceScope='',?int $viewer=null):array
+    {
+        foreach ($data as &$item) {
+            if($marketplaceScope!=='' && !array_key_exists('marketplace_trade_version',$item))throw new AuthUnavailableException();
+            $publicV1=$marketplaceScope!=='' && !MarketplaceTradePolicy::savedOrderIsLegacy($item);
+            if($publicV1 && $viewer!==null && (string)$item['uid']!==(string)$viewer)throw new AuthUnavailableException();
             $item = $this->tidyOrder($item, true);
             foreach ($item['cartInfo'] ?: [] as $key => $product) {
                 if ($item['_status']['_type'] == 3) {
@@ -147,8 +412,293 @@ class StoreOrderServices extends BaseServices
             } else {
                 $item['is_all_refund'] = false;
             }
+            if($publicV1)$item=SavedOrder::orderListRow($item,$marketplaceScope);
         }
         return $data;
+    }
+
+    /** Original mobile list post-selection body; legacy fields and math stay unchanged. */
+    private function formatSelectedMobileOrders(array $list):array
+    {
+        $list=$this->tidyOrderList($list);
+        foreach($list as&$item){
+            $refund_num=array_sum(array_column($item['refund'],'refund_num'));$cart_num=0;
+            foreach($item['_info'] as$items)$cart_num+=$items['cart_info']['cart_num'];
+            $item['is_all_refund']=$refund_num==$cart_num?true:false;
+        }unset($item);
+        return $list;
+    }
+
+    /** Original post-selection detail formatter; legacy helpers retain their post-commit boundary. */
+    private function formatSelectedOrderDetail(StoreOrderEconomizeServices $services,$order,int $uid):array
+    {
+        $savedCustomForm = $order->getData('custom_form');
+        $order = $order->toArray();
+        $savedMarketplaceV1 = !MarketplaceTradePolicy::savedOrderIsLegacy($order);
+        if($savedMarketplaceV1){
+            if($uid<1 || (string)($order['uid'] ?? '')!==(string)$uid)throw new ApiException('订单不存在');
+            $order['custom_form']=$savedCustomForm;
+        }
+        $splitNum = [];
+        //是否开启门店自提
+        $store_self_mention = sys_config('store_self_mention');
+        //关闭门店自提后 订单隐藏门店信息
+        if ($store_self_mention == 0) $order['shipping_type'] = 1;
+        if ($order['verify_code']) {
+            $verify_code = $order['verify_code'];
+            $verify[] = substr($verify_code, 0, 4);
+            $verify[] = substr($verify_code, 4, 4);
+            $verify[] = substr($verify_code, 8);
+            $order['_verify_code'] = implode(' ', $verify);
+        }
+        $order['add_time_y'] = date('Y-m-d', $order['add_time']);
+        $order['add_time_h'] = date('H:i:s', $order['add_time']);
+        $order['system_store'] = false;
+        if ($order['store_id']) {
+            /** @var SystemStoreServices $storeServices */
+            $storeServices = app()->make(SystemStoreServices::class);
+            $order['system_store'] = $storeServices->getStoreDispose($order['store_id']);
+        }
+        $order['code'] = '';
+        if (($order['shipping_type'] === 2 || $order['delivery_uid'] != 0) && $order['verify_code']) {
+//            $name = $order['verify_code'] . '.jpg';
+//            /** @var SystemAttachmentServices $attachmentServices */
+//            $attachmentServices = app()->make(SystemAttachmentServices::class);
+//            $imageInfo = $attachmentServices->getInfo(['name' => $name]);
+//            $siteUrl = sys_config('site_url');
+//            if (!$imageInfo) {
+//                $imageInfo = PosterServices::getQRCodePath($order['verify_code'], $name);
+//                if (is_array($imageInfo)) {
+//                    $attachmentServices->attachmentAdd($imageInfo['name'], $imageInfo['size'], $imageInfo['type'], $imageInfo['dir'], $imageInfo['thumb_path'], 1, $imageInfo['image_type'], $imageInfo['time'], 2);
+//                    $url = $imageInfo['dir'];
+//                } else
+//                    $url = '';
+//            } else $url = $imageInfo['att_dir'];
+//            if (isset($imageInfo['image_type']) && $imageInfo['image_type'] == 1) $url = $siteUrl . $url;
+//            $order['code'] = $url;
+            try {
+                $verifyName = 'verify_code_' . $order['verify_code'] . '.jpg';
+                $data = 'verify_code=' . $order['verify_code'];
+                /** @var SystemAttachmentServices $systemAttachmentService */
+                $systemAttachmentService = app()->make(SystemAttachmentServices::class);
+                $imageInfo = $systemAttachmentService->getOne(['name' => $verifyName]);
+                $siteUrl = sys_config('site_url');
+                if (!$imageInfo) {
+                    $res = MiniProgramService::appCodeUnlimitService($data, 'pages/admin/order_cancellation/index', 280);
+                    if (!$res) throw new ApiException('小程序核销码生成失败');
+                    $uploadType = (int)sys_config('upload_type', 1);
+                    $upload = UploadService::init();
+                    $res = (string)EntityBody::factory($res);
+                    $res = $upload->to('routine/product')->validate()->setAuthThumb(false)->stream($res, $verifyName);
+                    if ($res === false) throw new ApiException('小程序核销码生成失败');
+                    $imageInfo = $upload->getUploadInfo();
+                    $imageInfo['image_type'] = $uploadType;
+                    if ($imageInfo['image_type'] == 1) $remoteImage = PosterServices::remoteImage($siteUrl . $imageInfo['dir']);
+                    else $remoteImage = PosterServices::remoteImage($imageInfo['dir']);
+                    if (!$remoteImage['status']) throw new ApiException('小程序核销码生成失败');
+                    $systemAttachmentService->save([
+                        'name' => $imageInfo['name'],
+                        'att_dir' => $imageInfo['dir'],
+                        'satt_dir' => $imageInfo['thumb_path'],
+                        'att_size' => $imageInfo['size'],
+                        'att_type' => $imageInfo['type'],
+                        'image_type' => $imageInfo['image_type'],
+                        'module_type' => 2,
+                        'time' => time(),
+                        'pid' => 1,
+                        'type' => 2
+                    ]);
+                    $url = $imageInfo['dir'];
+                } else $url = $imageInfo['att_dir'];
+                if ($imageInfo['image_type'] == 1) $url = $siteUrl . $url;
+                $order['code'] = $url;
+            } catch (\Exception $e) {
+            }
+        }
+        $order['mapKey'] = sys_config('tengxun_map_key');
+        $order['yue_pay_status'] = (int)sys_config('balance_func_status') && (int)sys_config('yue_pay_status') == 1 ? (int)1 : (int)2;//余额支付 1 开启 2 关闭
+        $order['pay_weixin_open'] = sys_config('pay_weixin_open') != '0';//微信支付 1 开启 0 关闭
+        $order['ali_pay_status'] = sys_config('ali_pay_status', '0') != '0';//支付包支付 1 开启 0 关闭
+        $order['friend_pay_status'] = (int)sys_config('friend_pay_status') ?? 0;//好友代付 1 开启 0 关闭
+        $orderData = $this->tidyOrder($order, true, true);
+        if($savedMarketplaceV1 && in_array($order['pid']??null,[0,'0'],true)
+            &&in_array($order['paid']??null,[0,'0'],true)&&in_array($order['is_cancel']??null,[0,'0'],true)
+            &&($order['pay_type']??null)!==PayServices::OFFLINE_PAY&&($orderData['_status']['_type']??null)===0){
+            $deadline=app()->make(MarketplaceOrderDao::class)->savedPaymentDeadline($order);
+            $orderData['_status']['_msg']=$deadline===0?'订单尚未支付，请完成支付':
+                '请在'.date('m-d H:i:s',$deadline).'前完成支付!';
+        }
+        $vipTruePrice = $memberPrice = $levelPrice = 0;
+        foreach ($orderData['cartInfo'] ?? [] as $key => $cart) {
+            $vipTruePrice = bcadd((string)$vipTruePrice, (string)$cart['vip_sum_truePrice'], 2);
+            if ($cart['price_type'] == 'member') $memberPrice = bcadd((string)$memberPrice, (string)$cart['vip_sum_truePrice'], 2);
+            if ($cart['price_type'] == 'level') $levelPrice = bcadd((string)$levelPrice, (string)$cart['vip_sum_truePrice'], 2);
+            if (isset($splitNum[$cart['id']])) {
+                $orderData['cartInfo'][$key]['cart_num'] = $cart['cart_num'] - $splitNum[$cart['id']];
+                if ($orderData['cartInfo'][$key]['cart_num'] == 0) unset($orderData['cartInfo'][$key]);
+            }
+        }
+        $orderData['cartInfo'] = array_merge($orderData['cartInfo']);
+        $orderData['vip_true_price'] = $vipTruePrice;
+        $orderData['levelPrice'] = $levelPrice;
+        $orderData['memberPrice'] = $memberPrice;
+        $economize = $services->get(['order_id' => $order['order_id']], ['postage_price', 'member_price']);
+        if ($economize) {
+            $orderData['postage_price'] = $economize['postage_price'];
+            $orderData['member_price'] = $economize['member_price'];
+        } else {
+            $orderData['postage_price'] = 0;
+            $orderData['member_price'] = 0;
+        }
+        $orderData['routine_contact_type'] = sys_config('routine_contact_type', 0);
+        /** @var UserInvoiceServices $userInvoice */
+        $userInvoice = app()->make(UserInvoiceServices::class);
+        $invoice_func = $userInvoice->invoiceFuncStatus();
+        $orderData['invoice_func'] = $invoice_func['invoice_func'];
+        $orderData['special_invoice'] = $invoice_func['special_invoice'];
+        $orderData['refund_cartInfo'] = $orderData['cartInfo'];
+        $orderData['refund_total_num'] = $orderData['total_num'];
+        $orderData['refund_pay_price'] = $orderData['pay_price'];
+        $orderData['is_apply_refund'] = true;
+        $orderData['help_info'] = [
+            'pay_uid' => $orderData['pay_uid'],
+            'pay_nickname' => '',
+            'pay_avatar' => '',
+            'help_status' => 0
+        ];
+        $orderData['gift_user_info'] = [
+            'gift_uid' => $orderData['gift_uid'],
+            'gift_nickname' => '',
+            'gift_avatar' => '',
+        ];
+        if ($orderData['uid'] != $orderData['pay_uid']) {
+            /** @var UserServices $userServices */
+            $userServices = app()->make(UserServices::class);
+            $payUser = $userServices->get($orderData['pay_uid'], ['nickname', 'avatar']);
+            $orderData['help_info'] = [
+                'pay_uid' => $orderData['pay_uid'],
+                'pay_nickname' => $payUser['nickname'],
+                'pay_avatar' => $payUser['avatar'],
+                'help_status' => 1
+            ];
+        }
+        if ($orderData['gift_uid'] != 0) {
+            /** @var UserServices $userServices */
+            $userServices = app()->make(UserServices::class);
+            $giftUser = $userServices->get($orderData['gift_uid'], ['nickname', 'avatar']);
+            $orderData['gift_user_info'] = [
+                'gift_uid' => $orderData['gift_uid'],
+                'gift_nickname' => $giftUser['nickname'],
+                'gift_avatar' => $giftUser['avatar'],
+            ];
+        }
+        // 判断是否开启小程序订单管理
+        $orderData['order_shipping_open'] = false;
+        if (sys_config('order_shipping_open', 0) && $order['pay_price'] > 0 && $order['is_channel'] == 1 && $order['pay_type'] == 'weixin' && MiniOrderService::isManaged()) {
+            // 判断是否存在子未收货子订单
+            if ($order['pid'] > 0) {
+                if ($this->checkSubOrderNotTake((int)$order['pid'], (int)$order['id'])) {
+                    $orderData['order_shipping_open'] = true;
+                }
+            } else {
+                $orderData['order_shipping_open'] = true;
+            }
+
+        }
+        $orderData['is_refund_available'] = $this->isRefundAvailable((int)$order['id']);
+
+        $orderData['gift_key'] = $orderData['gift_code'] = '';
+        if ($order['is_gift'] == 1) {
+            $orderData['gift_key'] = md5($order['id'] . '_' . $order['order_id'] . '_' . $order['uid']);
+            /** @var QrcodeServices $qrcodeService */
+            $qrcodeService = app()->make(QrcodeServices::class);
+            $orderData['gift_code'] = $qrcodeService->getRoutineQrcodePath($order['id'], $order['uid'], 7, ['gift_key' => $orderData['gift_key']]);
+        }
+        $orderData['avatar'] = set_file_url($orderData['avatar']);
+        return \app\services\marketplace\order\MarketplaceOrderSnapshotProjection::customerOrder($orderData);
+    }
+
+    /** Original platform selected-row detail body, with the original missing-buyer sentinel. */
+    private function formatSelectedPlatformOrder($orderInfo):array|false
+    {
+        $savedCustomForm=$orderInfo->getData('custom_form');
+        $legacy=\app\services\marketplace\order\MarketplaceTradePolicy::savedOrderIsLegacy($orderInfo->toArray());
+        /** @var UserServices $services */
+        $services = app()->make(UserServices::class);
+        $userInfo = $legacy ? $services->get($orderInfo['uid']) : $services->get($orderInfo['uid'],['real_name']);
+        if (!$userInfo) return false;
+        if($legacy){
+        $userInfo = $userInfo->hidden(['pwd', 'add_ip', 'last_ip', 'login_type']);
+        $userInfo['spread_name'] = '无';
+        if ($userInfo['spread_uid']) {
+            $spreadName = $services->value(['uid' => $userInfo['spread_uid']], 'nickname');
+            if ($spreadName) {
+                $userInfo['spread_name'] = $spreadName;
+            } else {
+                $userInfo['spread_uid'] = '';
+            }
+        } else {
+            $userInfo['spread_uid'] = '';
+        }
+        }
+
+        $orderInfo = $this->tidyOrder($orderInfo->toArray(), true, true);
+        if(!$legacy)$orderInfo['custom_form']=$savedCustomForm;
+        //核算优惠金额
+        $vipTruePrice = $levelPrice = $memberPrice = 0;
+        foreach ($orderInfo['cartInfo'] as $cart) {
+            $vipTruePrice = bcadd((string)$vipTruePrice, (string)$cart['vip_sum_truePrice'], 2);
+            if ($cart['price_type'] == 'member') $memberPrice = bcadd((string)$memberPrice, (string)$cart['vip_sum_truePrice'], 2);
+            if ($cart['price_type'] == 'level') $levelPrice = bcadd((string)$levelPrice, (string)$cart['vip_sum_truePrice'], 2);
+        }
+        $orderInfo['vip_true_price'] = $vipTruePrice;
+        $orderInfo['levelPrice'] = $levelPrice;
+        $orderInfo['memberPrice'] = $memberPrice;
+        if($legacy)$orderInfo['total_price'] = bcadd($orderInfo['total_price'], $orderInfo['vip_true_price'], 2);
+        if ($orderInfo['store_id'] && $orderInfo['shipping_type'] == 2) {
+            /** @var  $storeServices */
+            $storeServices = app()->make(SystemStoreServices::class);
+            $orderInfo['_store_name'] = $storeServices->value(['id' => $orderInfo['store_id']], 'name');
+        } else
+            $orderInfo['_store_name'] = '';
+        if($legacy)$orderInfo['spread_name'] = $services->value(['uid' => $orderInfo['spread_uid']], 'nickname') ?? '无';
+        $orderInfo['_info'] = app()->make(StoreOrderCartInfoServices::class)->getOrderCartInfo((int)$orderInfo['id']);
+        $cart_num = 0;
+        $refund_num = array_sum(array_column($orderInfo['refund'], 'refund_num'));
+        foreach ($orderInfo['_info'] as $items) {
+            $cart_num += $items['cart_info']['cart_num'];
+        }
+        $orderInfo['is_all_refund'] = $refund_num == $cart_num;
+        $userInfo = $legacy ? $userInfo->toArray() : ['real_name'=>$userInfo['real_name']];
+        if(!$legacy)$orderInfo=\app\services\marketplace\order\MarketplaceOrderSnapshotProjection::platformOrder($orderInfo);
+        return compact('orderInfo','userInfo');
+    }
+
+    /** Aggregate counts retain their original autocommit boundary; this is not a selected-root proof. */
+    private function marketplaceCommercialCountConnection():array
+    {
+        $connection=\think\facade\Db::connect();
+        if(!$connection instanceof \crmeb\compat\think\orm\db\connector\Mysql||$connection->transactionDepth()!==0
+            ||$connection->getConfig('deploy')!==0||$connection->getConfig('rw_separate')!==false)throw new AuthUnavailableException();
+        $prefix=$connection->getConfig('prefix');
+        if(!is_string($prefix)||preg_match('/\A[A-Za-z0-9_]*\z/D',$prefix)!==1)throw new AuthUnavailableException();
+        $pdo=$connection->getPdo();
+        if(!$pdo instanceof \PDO){$connection->query('SELECT 1',[],true);$pdo=$connection->getPdo();}
+        if(!$pdo instanceof \PDO)throw new AuthUnavailableException();
+        $this->assertMarketplaceCommercialCountConnection($connection,$pdo,$prefix);
+        (new \app\dao\marketplace\order\MarketplaceOrderFulfillmentDao())->assertAftersaleStructure($pdo);
+        $this->assertMarketplaceCommercialCountConnection($connection,$pdo,$prefix);
+        return [$connection,$pdo,$prefix];
+    }
+
+    private function assertMarketplaceCommercialCountConnection(\think\db\ConnectionInterface $connection,\PDO $pdo,string $prefix):void
+    {
+        if(PHP_INT_SIZE<8||!$connection instanceof \crmeb\compat\think\orm\db\connector\Mysql
+            ||$connection!==\think\facade\Db::connect()||$connection->getPdo()!==$pdo||$connection->transactionDepth()!==0
+            ||$connection->getConfig('prefix')!==$prefix||$connection->getConfig('deploy')!==0
+            ||$connection->getConfig('rw_separate')!==false||$pdo->inTransaction()
+            ||$pdo->getAttribute(\PDO::ATTR_DRIVER_NAME)!=='mysql'||$pdo->getAttribute(\PDO::ATTR_ERRMODE)!==\PDO::ERRMODE_EXCEPTION
+            ||!in_array($pdo->getAttribute(\PDO::ATTR_EMULATE_PREPARES),[false,0],true))throw new AuthUnavailableException();
     }
 
     /**
@@ -159,8 +709,9 @@ class StoreOrderServices extends BaseServices
      */
     public function getOrderData(int $uid = 0)
     {
-        $data['order_count'] = (string)$this->dao->count(['uid' => $uid, 'refund_status' => [0, 3], 'pid' => 0, 'is_del' => 0, 'is_system_del' => 0]);
-        $data['sum_price'] = (string)$this->dao->sum([
+        [$countConnection,$countPdo,$countPrefix]=$this->marketplaceCommercialCountConnection();
+        $data['order_count'] = (string)$this->dao->commercialCount(['uid' => $uid, 'refund_status' => [0, 3], 'pid' => 0, 'is_del' => 0, 'is_system_del' => 0]);
+        $data['sum_price'] = (string)$this->dao->commercialSum([
             ['uid', '=', $uid],
             ['paid', '=', 1],
             ['refund_status', '=', 0],
@@ -170,11 +721,11 @@ class StoreOrderServices extends BaseServices
         if ($uid) {
             $countWhere['uid'] = $uid;
         }
-        $data['unpaid_count'] = (string)$this->dao->count(['status' => 0] + $countWhere);
-        $data['unshipped_count'] = (string)$this->dao->count(['status' => 1] + $countWhere + ['pid' => 0]);
-        $data['received_count'] = (string)$this->dao->count(['status' => 2] + $countWhere + ['pid' => 0]);
-        $data['evaluated_count'] = (string)$this->dao->count(['status' => 3] + $countWhere + ['pid' => 0]);
-        $data['complete_count'] = (string)$this->dao->count(['status' => 4] + $countWhere + ['pid' => 0]);
+        $data['unpaid_count'] = (string)$this->dao->commercialCount(['status' => 0] + $countWhere);
+        $data['unshipped_count'] = (string)$this->dao->commercialCount(['status' => 1] + $countWhere + ['pid' => 0]);
+        $data['received_count'] = (string)$this->dao->commercialCount(['status' => 2] + $countWhere + ['pid' => 0]);
+        $data['evaluated_count'] = (string)$this->dao->commercialCount(['status' => 3] + $countWhere + ['pid' => 0]);
+        $data['complete_count'] = (string)$this->dao->commercialCount(['status' => 4] + $countWhere + ['pid' => 0]);
 
         /** @var StoreOrderRefundServices $storeOrderRefundServices */
         $storeOrderRefundServices = app()->make(StoreOrderRefundServices::class);
@@ -189,6 +740,7 @@ class StoreOrderServices extends BaseServices
         $data['pay_weixin_open'] = sys_config('pay_weixin_open', '0') != '0';//微信支付 1 开启 0 关闭
         $data['ali_pay_status'] = sys_config('ali_pay_status', '0') != '0';//支付包支付 1 开启 0 关闭
         $data['friend_pay_status'] = (int)sys_config('friend_pay_status') ?? 0;//好友代付 1 开启 0 关闭
+        $this->assertMarketplaceCommercialCountConnection($countConnection,$countPdo,$countPrefix);
         return $data;
     }
 
@@ -235,7 +787,8 @@ class StoreOrderServices extends BaseServices
         if ($order['is_cancel']) {
             $status['_type'] = 4;
             $status['_title'] = '已取消';
-            $status['_msg'] = '您已取消订单,感谢您的使用';
+            $status['_msg'] = in_array($order['marketplace_trade_version'] ?? null, [1, '1'], true)
+                ? '订单已取消' : '您已取消订单,感谢您的使用';
             $status['_class'] = 'nobuy';
         } else {
             if (!$order['paid'] && $order['pay_type'] == 'offline' && !$order['status'] >= 2) {
@@ -401,7 +954,9 @@ class StoreOrderServices extends BaseServices
             }
         }
         if (isset($order['pay_type']))
-            $status['_payType'] = $status['_type'] == 0 ? '' : PayServices::PAY_TYPE[$order['pay_type']] ?? '其他方式';
+            $status['_payType'] = $status['_type'] == 0 ? '' :
+                (in_array($order['marketplace_trade_version'] ?? null, [1, '1'], true) && $order['pay_type'] === 'marketplace_test'
+                    ? '测试支付' : (PayServices::PAY_TYPE[$order['pay_type']] ?? '其他方式'));
         if (isset($order['delivery_type']))
             $status['_deliveryType'] = $this->deliveryType[$order['delivery_type']] ?? '其他方式';
         $order['_status'] = $status;
@@ -532,7 +1087,10 @@ class StoreOrderServices extends BaseServices
                     $item['color'] = '#8956E8';
                 }
             }
-            if ($item['paid'] == 1) {
+            if ($item['paid'] == 1 && in_array($item['marketplace_trade_version'] ?? null, [1, '1'], true)
+                && $item['pay_type'] === 'marketplace_test') {
+                $item['pay_type_name'] = '测试支付';
+            } elseif ($item['paid'] == 1) {
                 switch ($item['pay_type']) {
                     case PayServices::WEIXIN_PAY:
                         $item['pay_type_name'] = '微信支付';
@@ -678,14 +1236,14 @@ HTML;
         if ($where['status'] == '' && $where['pay_type'] != 3) {
             $whereData['paid'] = 1;
         }
-        $ids = $this->dao->column($where + $whereData, 'id');
+        $ids = $this->dao->commercialColumn($where + $whereData, 'id');
         if (count($ids)) {
             /** @var UserBillServices $services */
             $services = app()->make(UserBillServices::class);
             $price['brokerage'] = $services->getBrokerageNumSum($ids);
         }
-        $price['refund_price'] = $this->dao->together($where + ['is_del' => 0, 'paid' => 1, 'refund_status' => 2], 'refund_price');
-        $sumNumber = $this->dao->search($where + $whereData)->field([
+        $price['refund_price'] = $this->dao->commercialTogether($where + ['is_del' => 0, 'paid' => 1, 'refund_status' => 2], 'refund_price');
+        $sumNumber = $this->dao->commercialSearch($where + $whereData)->field([
             'sum(total_num) as sum_total_num',
             'count(id) as count_sum',
             'sum(pay_price) as sum_pay_price',
@@ -703,7 +1261,7 @@ HTML;
             $price['back_integral'] = $sumNumber['sum_back_integral'];
             $price['deduction_price'] = $sumNumber['sum_deduction_price'];
         }
-        $list = $this->dao->column($where + $whereData, 'sum(pay_price) as sum_pay_price,pay_type', 'id', 'pay_type');
+        $list = $this->dao->commercialColumn($where + $whereData, 'sum(pay_price) as sum_pay_price,pay_type', 'id', 'pay_type');
         foreach ($list as $v) {
             if ($v['pay_type'] == 'weixin') {
                 $price['pay_price_wx'] = $v['sum_pay_price'];
@@ -716,7 +1274,7 @@ HTML;
             }
         }
         $where['time'] = 'today';
-        $sumNumber = $this->dao->search($where + $whereData)->field([
+        $sumNumber = $this->dao->commercialSearch($where + $whereData)->field([
             'count(id) as today_count_sum',
             'sum(pay_price) as today_pay_price',
         ])->find();
@@ -782,10 +1340,12 @@ HTML;
      */
     public function orderCount(array $where)
     {
+        [$countConnection,$countPdo,$countPrefix]=$this->marketplaceCommercialCountConnection();
         $where['is_system_del'] = 0;
         $where['pid'] = 0;
-        $data['un_paid'] = $this->dao->count($where + ['status' => 0], false);
-        $data['un_send'] = $this->dao->count($where + ['status' => 1, 'shipping_type' => 1], false);
+        $data['un_paid'] = $this->dao->commercialCount($where + ['status' => 0], false);
+        $data['un_send'] = $this->dao->commercialCount($where + ['status' => 1, 'shipping_type' => 1], false);
+        $this->assertMarketplaceCommercialCountConnection($countConnection,$countPdo,$countPrefix);
         return $data;
     }
 
@@ -914,7 +1474,7 @@ HTML;
                     if (!empty($order_list[$dd])) {
                         $cycle_list[$dd] = $order_list[$dd];
                     } else {
-                        $cycle_list[$dd] = ['count' => 0, 'day' => $dd, 'price' => ''];
+                        $cycle_list[$dd] = ['count' => 0, 'day' => $dd, 'price' => '0'];
                     }
                 }
                 $chartdata = [];
@@ -990,7 +1550,7 @@ HTML;
                         'percent' => round((abs($cha_count) / intval($pre_total['count']) * 100), 2),
                         'is_plus' => $cha_count > 0 ? -1 : ($cha_count == 0 ? 0 : 1)
                     ];
-                    $cha_price = round($pre_total['price'], 2) - round($total['price'], 2);
+                    $cha_price = round($pre_total['price'] ?? 0, 2) - round($total['price'], 2);
                     $pre_total['price'] = $pre_total['price'] == 0 ? 1 : $pre_total['price'];
                     $chartdata['cycle']['price'] = [
                         'data' => $total['price'] ?: 0,
@@ -1567,7 +2127,7 @@ HTML;
         //订单日同比
         $order_today_ratio = $this->growth($today_order, $yesterday_order);
         //总订单量
-        $total_order = $this->dao->count(['time' => 'month', 'paid' => 1, 'refund_status' => 0, 'pid' => 0]);
+        $total_order = $this->dao->commercialCount(['time' => 'month', 'paid' => 1, 'refund_status' => 0, 'pid' => 0]);
         $order = [
             'today' => $today_order,
             'yesterday' => $yesterday_order,
@@ -1685,13 +2245,16 @@ HTML;
      * @throws \think\db\exception\DbException
      * @throws \think\db\exception\ModelNotFoundException
      */
-    public function getOrderConfirmData(array $user, $cartId, bool $new, int $addressId, int $shipping_type = 1, int $is_gift = 0)
+    public function getOrderConfirmData(array $user, $cartId, bool $new, int $addressId, int $shipping_type = 1, int $is_gift = 0, ?array $marketplaceChoice = null)
     {
+        $marketplace=$marketplaceChoice!==null;
+        if(!$marketplace&&MarketplaceTradePolicy::active())throw new ApiException('请选择店铺并重新确认');
         $addr = [];
         /** @var UserAddressServices $addressServices */
         $addressServices = app()->make(UserAddressServices::class);
         if ($addressId) {
-            $addr = $addressServices->getAddress($addressId);
+            $addr = $addressServices->getOne(['id' => $addressId, 'uid' => (int)$user['uid'], 'is_del' => 0]);
+            if($marketplace&&!$addr)throw new ApiException('收货地址不存在');
         }
         //没传地址id或地址已删除未找到 ||获取默认地址
         if (!$addr) {
@@ -1709,24 +2272,52 @@ HTML;
         }
         /** @var StoreCartServices $cartServices */
         $cartServices = app()->make(StoreCartServices::class);
-        $cartGroup = $cartServices->getUserProductCartListV1($user['uid'], $cartId, $new, $addr, $shipping_type, $is_gift);
+        $cartGroup = $cartServices->getUserProductCartListV1($user['uid'], $cartId, $new, $addr, $shipping_type, $is_gift, $marketplace);
+        $frame=[];
+        if($marketplace){
+            if($cartGroup['invalid'])throw new ApiException('商品不支持当前购买或配送方式');
+            $frame=app()->make(MarketplaceCartSelection::class)->capture((int)$user['uid'],$marketplaceChoice['mer_id'],
+                $marketplaceChoice['source_kind'],$marketplaceChoice['cart_refs'],$cartGroup['valid']);
+        }
         $data = [];
-        $data['storeFreePostage'] = $storeFreePostage = floatval(sys_config('store_free_postage')) ?: 0;//满额包邮金额
+        // The trusted quote reads the exact raw configuration; this legacy argument is unused there.
+        $data['storeFreePostage'] = $storeFreePostage = $marketplace?'0.00':(floatval(sys_config('store_free_postage')) ?: 0);//满额包邮金额
         $validCartInfo = $cartGroup['valid'];
         /** @var StoreOrderComputedServices $computedServices */
         $computedServices = app()->make(StoreOrderComputedServices::class);
-        $priceGroup = $computedServices->getOrderPriceGroup($storeFreePostage, $validCartInfo, $addr, $user, $shipping_type, $is_gift);
+        $priceGroup = $computedServices->getOrderPriceGroup($storeFreePostage, $validCartInfo, $addr, $user, $shipping_type, $is_gift, $marketplace);
+        if($marketplace){
+            $data['storeFreePostage']=$priceGroup['storeFreePostage'];
+            $weights=$priceGroup['marketplace_postage_weights']??null;
+            if(!is_array($weights)||!array_is_list($weights)||count($weights)!==count($validCartInfo))throw new AuthUnavailableException();
+            $frame['marketplace_postage_weights']=$weights;
+            unset($priceGroup['marketplace_postage_weights']);
+        }
         $validCartInfo = $priceGroup['cartInfo'] ?? $validCartInfo;
         $other = [
             'offlinePostage' => sys_config('offline_postage'),
             'integralRatio' => sys_config('integral_ratio')
         ];
-        $cartIdA = explode(',', $cartId);
+        $data=$this->confirmationProductData($cartGroup,$validCartInfo,$addr,$priceGroup,$data['storeFreePostage'],
+            count(explode(',',$cartId)),$frame);
+        $data['orderKey'] = $this->cacheOrderInfo($user['uid'], $validCartInfo, $priceGroup, $other, 600, $frame);
+        $data=$this->formatOrderConfirmation($data,$user,$other,$frame);
+
+        //自动领取优惠券仍只属于原fresh旧版确认，不属于同key恢复。
+        if(!$marketplace)app()->make(StoreCouponUserServices::class)->autoReceiveCoupon($user['uid'], $cartGroup);
+        return $data;
+    }
+
+    /** Common complete product/form/price view, before the fresh-only cache write. */
+    private function confirmationProductData(array $cartGroup,array $validCartInfo,array $addr,array $priceGroup,
+        mixed $storeFreePostage,int $cartCount,array $frame):array
+    {
+        $marketplace=$frame!==[];$data=['storeFreePostage'=>$storeFreePostage];
         $seckill_id = 0;
         $combination_id = 0;
         $bargain_id = 0;
         $advance_id = 0;
-        if (count($cartIdA) == 1) {
+        if ($cartCount == 1) {
             $seckill_id = $cartGroup['deduction']['seckill_id'] ?? 0;
             $combination_id = $cartGroup['deduction']['combination_id'] ?? 0;
             $bargain_id = $cartGroup['deduction']['bargain_id'] ?? 0;
@@ -1741,10 +2332,23 @@ HTML;
         $data['bargain_id'] = $bargain_id;
         $data['advance_id'] = $advance_id;
         $data['cartInfo'] = $cartGroup['cartInfo'];
-        $data['custom_form'] = json_decode($cartGroup['cartInfo'][0]['productInfo']['custom_form'], true) ?? [];
-        if (!is_array($data['custom_form'])) $data['custom_form'] = [];
+        if($marketplace)$data['custom_form']=$frame['custom_form'];
+        else{
+            $data['custom_form'] = json_decode($cartGroup['cartInfo'][0]['productInfo']['custom_form'], true) ?? [];
+            if (!is_array($data['custom_form'])) $data['custom_form'] = [];
+        }
         $data['priceGroup'] = $priceGroup;
-        $data['orderKey'] = $this->cacheOrderInfo($user['uid'], $validCartInfo, $priceGroup, $other);
+        return $data;
+    }
+
+    /** Common complete authenticated-user and current-capability view; never writes a confirmation. */
+    private function formatOrderConfirmation(array $data,array $user,array $other,array $frame):array
+    {
+        $marketplace=$frame!==[];
+        if($marketplace){
+            foreach(['marketplace_confirmation_version','mer_id','source_kind','store']as$field)$data[$field]=$frame[$field];
+            $data['marketplace_create_enabled']=MarketplaceTradePolicy::v1CreateEnabled();
+        }
         $data['offlinePostage'] = $other['offlinePostage'];
         /** @var UserLevelServices $levelServices */
         $levelServices = app()->make(UserLevelServices::class);
@@ -1780,9 +2384,57 @@ HTML;
         $data['usable_integral'] = bcsub((string)$user['integral'], (string)$userBillServices->getBillSum(['uid' => $user['uid'], 'is_frozen' => 1]), 0);
         $data['integral_open'] = sys_config('integral_ratio', 0) > 0;
 
-        //自动领取优惠券
-        app()->make(StoreCouponUserServices::class)->autoReceiveCoupon($user['uid'], $cartGroup);
+        if($marketplace){
+            $data['integral_open']=false;
+            $data['yue_pay_status']=2;
+            $data['store_self_mention']=0;
+        }
+
         return $data;
+    }
+
+    /** Read the existing owner frame and current records; never create a cart/key or extend its TTL. */
+    public function restoreOrderConfirmData(array $user,string $key,array $options,string $quotePayType):array
+    {
+        $uid=(int)($user['uid']??0);
+        if($uid<1)throw new AuthUnavailableException();
+        if(!$this->hasMarketplaceConfirmation($uid,$key))throw new ApiException('原店铺确认已失效，无法恢复');
+        $group=$this->getCacheOrderInfo($uid,$key);
+        if(!is_array($group)||($group['marketplace_confirmation_version']??null)!==MarketplaceTradePolicy::CONFIRMATION_VERSION)
+            throw new ApiException('原店铺确认已失效，无法恢复');
+        $frame=MarketplaceCartSelection::frame($group,$uid);
+
+        $addressId=$options['addressId'];$invoiceId=$options['invoice_id'];
+        $address=['mode'=>$addressId===0?'none':'id','id'=>$addressId,'status'=>$addressId===0?'none':'unavailable'];
+        $resolvedAddressId=0;
+        if($addressId!==0){
+            $record=app()->make(UserAddressServices::class)->getOne(['id'=>$addressId,'uid'=>$uid,'is_del'=>0]);
+            if($record){$resolvedAddressId=$addressId;$address['status']='resolved';}
+        }
+        $invoice=['mode'=>$invoiceId===0?'none':'id','id'=>$invoiceId,'status'=>$invoiceId===0?'none':'unavailable','invoice'=>[]];
+        if($invoiceId!==0){
+            try{
+                $invoice['invoice']=app()->make(UserInvoiceServices::class)->checkInvoice($invoiceId,$uid);
+                $invoice['status']='resolved';
+            }catch(ApiException $error){
+                // Missing, foreign and currently disabled choices share one response.
+                $invoice['invoice']=[];
+            }
+        }
+        $other=['offlinePostage'=>sys_config('offline_postage'),'integralRatio'=>sys_config('integral_ratio')];
+        $group['other']=$other;
+        // The caller checked the current channel. An unavailable saved intent
+        // gets only a no-channel preview, without replacing the original intent.
+        app()->make(StoreOrderComputedServices::class)->setParamData([])->computedOrder($uid,$user,$group,
+            $resolvedAddressId,$quotePayType,false,0,false,1,0,true);
+        $current=app()->make(MarketplaceCartSelection::class)->recheck($group,$uid,$group['cartInfo']);
+        $frame['store']=$current['store'];
+        $addr=$resolvedAddressId===0?[]:$group['addr'];
+        $data=$this->confirmationProductData(['cartInfo'=>$group['cartInfo']],$group['cartInfo'],$addr,$group['priceGroup'],
+            $group['priceGroup']['storeFreePostage'],count($frame['cart_refs']),$frame);
+        $data['orderKey']=$key;
+        $data=$this->formatOrderConfirmation($data,$user,$other,$frame);
+        return ['confirmation'=>$data,'selection'=>['address'=>$address,'invoice'=>$invoice]];
     }
 
     /**
@@ -1795,10 +2447,17 @@ HTML;
      * @return string
      * @throws \Psr\SimpleCache\InvalidArgumentException
      */
-    public function cacheOrderInfo($uid, $cartInfo, $priceGroup, $other = [], $cacheTime = 600)
+    public function cacheOrderInfo($uid, $cartInfo, $priceGroup, $other = [], $cacheTime = 600, array $marketplaceFrame = [])
     {
         $key = $this->getCacheKey();
-        CacheService::set('user_order_' . $uid . $key, compact('cartInfo', 'priceGroup', 'other'), $cacheTime);
+        $payload=compact('cartInfo', 'priceGroup', 'other');
+        if($marketplaceFrame){
+            MarketplaceCartSelection::frame($marketplaceFrame,(int)$uid);
+            foreach(['marketplace_confirmation_version','marketplace_uid','mer_id','source_kind','cart_refs','selection','store','custom_form','marketplace_postage_weights']as$field){
+                if(array_key_exists($field,$marketplaceFrame))$payload[$field]=$marketplaceFrame[$field];
+            }
+        }
+        CacheService::set('user_order_' . $uid . $key, $payload, $cacheTime);
         return $key;
     }
 
@@ -1839,7 +2498,36 @@ HTML;
     {
         $cacheName = 'user_order_' . $uid . $key;
         if (!CacheService::has($cacheName)) return null;
-        return CacheService::get($cacheName);
+        $group=CacheService::get($cacheName);
+        if(!is_array($group)||!is_array($group['cartInfo']??null))throw new ApiException('订单已过期,请刷新当前页面');
+        if(array_key_exists('marketplace_confirmation_version',$group)){
+            $frame=MarketplaceCartSelection::frame($group,$uid);
+            $cartGroup=app()->make(StoreCartServices::class)->getUserProductCartListV1($uid,implode(',',$frame['cart_refs']),
+                $frame['source_kind']==='temporary',[],1,0,true);
+            if($cartGroup['invalid'])throw new ApiException('商品已下架或规格已失效');
+            $current=app()->make(MarketplaceCartSelection::class)->recheck($group,$uid,$cartGroup['valid']);
+            $group['cartInfo']=$cartGroup['valid'];$group['store']=$current['store'];
+            return $group;
+        }
+        if(MarketplaceTradePolicy::active())throw new ApiException('请按店铺重新确认商品');
+        $catalog=app()->make(\app\services\marketplace\PublicCatalogServices::class);
+        $rows=$catalog->currentConfirmationRows($group['cartInfo'],$uid);
+        [$rows,$valid,$invalid]=app()->make(StoreCartServices::class)->handleCartList($uid,$rows,[],0);
+        if($invalid)throw new ApiException('商品已下架或规格已失效');
+        $group['cartInfo']=$rows;
+        return $group;
+    }
+
+    /** Header only: route an existing new frame without recalculating a quote or changing it. */
+    public function hasMarketplaceConfirmation(int $uid,string $key):bool
+    {
+        $cacheName='user_order_'.$uid.$key;
+        if(!CacheService::has($cacheName))return false;
+        $group=CacheService::get($cacheName);
+        if(!is_array($group))throw new ApiException('订单已过期,请刷新当前页面');
+        if(!array_key_exists('marketplace_confirmation_version',$group))return false;
+        MarketplaceCartSelection::frame($group,$uid);
+        return true;
     }
 
     /**
@@ -1905,8 +2593,10 @@ HTML;
         if (($count = strpos($orderId, '_')) !== false) {
             $orderId = substr($orderId, $count + 1);
         }
+        $orderInfo = $this->dao->get(['order_id' => $orderId]);
+        if (!$orderInfo) return false;
+        MarketplaceTradePolicy::assertLegacyOrder($orderInfo->toArray());
         if (sys_config('offline_postage', 0) == 1) {
-            $orderInfo = $this->dao->get(['order_id' => $orderId]);
             $cartInfoService = app()->make(StoreOrderCartInfoServices::class);
             $cartInfo = $cartInfoService->getColumn(['oid' => $orderInfo['id']], 'cart_info', 'id');
             foreach ($cartInfo as $key => &$item) {
@@ -1936,6 +2626,7 @@ HTML;
         if (!$order) {
             throw new ApiException('订单不存在');
         }
+        MarketplaceTradePolicy::assertLegacyOrder($order->getData());
         $order = $this->tidyOrder($order);
         if ($order['_status']['_type'] != 0 && $order['_status']['_type'] != -2 && $order['_status']['_type'] != 4)
             throw new ApiException('该订单无法删除');
@@ -1969,6 +2660,11 @@ HTML;
         $order = $this->dao->getOne(['order_id' => $order_id, 'uid' => $uid, 'is_del' => 0]);
         if (!$order) {
             throw new ApiException('订单不存在');
+        }
+        if (!MarketplaceTradePolicy::savedOrderIsLegacy($order->getData())) {
+            $result = app()->make(MarketplaceOrderCancelServices::class)->cancelForCustomer($uid, $order->getData('order_id'));
+            if (in_array($result['state'], ['cancelled', 'already_cancelled'], true)) return true;
+            throw new ApiException('支付状态待确认，请稍后重试');
         }
         if ($order->is_cancel == 1) {
             throw new ApiException('订单已取消，请勿重复操作！');
@@ -2014,6 +2710,14 @@ HTML;
      */
     public function checkOrderOver($replyServices, array $uniqueList, $oid)
     {
+        $actualOrder = $this->dao->get((int)$oid, ['id', 'pid', 'marketplace_trade_version']);
+        if (!$actualOrder) return;
+        MarketplaceTradePolicy::assertLegacyOrder($actualOrder->getData());
+        if ($actualOrder['pid'] > 0) {
+            $actualParent = $this->dao->get((int)$actualOrder['pid'], ['id', 'marketplace_trade_version']);
+            if (!$actualParent) return;
+            MarketplaceTradePolicy::assertLegacyOrder($actualParent->getData());
+        }
         //订单商品全部评价完成
         $replyServices->count(['unique' => $uniqueList, 'oid' => $oid]);
         if ($replyServices->count(['unique' => $uniqueList, 'oid' => $oid]) >= count($uniqueList)) {
@@ -2027,9 +2731,12 @@ HTML;
                 'change_message' => '用户评价',
                 'change_time' => time()
             ]);
-            $order = $this->dao->get((int)$oid, ['id,pid,status']);
+            $order = $this->dao->get((int)$oid, ['id,pid,status,marketplace_trade_version']);
+            if ($order) MarketplaceTradePolicy::assertLegacyOrder($order->getData());
             if ($order && $order['pid'] > 0) {
-                $p_order = $this->dao->get((int)$order['pid'], ['id,pid,status']);
+                $p_order = $this->dao->get((int)$order['pid'], ['id,pid,status,marketplace_trade_version']);
+                if (!$p_order) return;
+                MarketplaceTradePolicy::assertLegacyOrder($p_order->getData());
                 //主订单全部收货 且子订单没有待评价 有已完成
                 if ($p_order['status'] == 2 && !$this->dao->count(['pid' => $order['pid'], 'status' => 3]) && $this->dao->count(['pid' => $order['pid'], 'status' => 4])) {
                     $this->dao->update($p_order['id'], ['status' => 3]);
@@ -2064,7 +2771,7 @@ HTML;
         [$page, $limit] = $this->getPageValue();
         $where = ['uid' => $uid, 'paid' => 1, 'refund_status' => 0, 'pid' => 0];
         $list = $this->dao->getStairOrderList($where, 'order_id,real_name,total_num,total_price,pay_price,FROM_UNIXTIME(pay_time,"%Y-%m-%d") as pay_time,paid,pay_type,pink_id,seckill_id,bargain_id', $page, $limit);
-        $count = $this->dao->count($where);
+        $count = $this->dao->commercialCount($where);
         return compact('list', 'count');
     }
 
@@ -2112,7 +2819,7 @@ HTML;
         $where_data['pid'] = 0;
         [$page, $limit] = $this->getPageValue();
         $list = $this->dao->getStairOrderList($where_data, '*', $page, $limit);
-        $count = $this->dao->count($where_data);
+        $count = $this->dao->commercialCount($where_data);
         return compact('list', 'count');
     }
 
@@ -2126,7 +2833,7 @@ HTML;
      */
     public function getExportList(array $where)
     {
-        $list = $this->dao->search($where)->order('id desc')->select()->toArray();
+        $list = $this->dao->commercialSearch($where)->order('id desc')->select()->toArray();
         foreach ($list as &$item) {
             /** @var StoreOrderCartInfoServices $orderCart */
             $orderCart = app()->make(StoreOrderCartInfoServices::class);
@@ -2191,6 +2898,23 @@ HTML;
      */
     public function orderUnpaidCancel()
     {
+        // V1 uses its saved deadline and durable release ledger, before any legacy zero-hours return.
+        $deadlineCursor = $orderCursor = 0;
+        try {
+            $hint = CacheService::get('marketplace_order_cancel_cursor');
+            if (is_array($hint) && count($hint) === 2 && isset($hint['deadline'], $hint['order_id'])) {
+                $deadlineCursor = \app\services\marketplace\order\MarketplaceOrderInput::unsigned($hint['deadline'], '到期游标');
+                $orderCursor = \app\services\marketplace\order\MarketplaceOrderInput::unsigned($hint['order_id'], '订单游标', 2147483647);
+            }
+        } catch (\Throwable $ignored) { $deadlineCursor = $orderCursor = 0; }
+        try {
+            $scan = app()->make(MarketplaceOrderCancelServices::class)->scanExpired($deadlineCursor, $orderCursor, 100);
+            if (!CacheService::set('marketplace_order_cancel_cursor', ['deadline'=>$scan['next_deadline'], 'order_id'=>$scan['next_order_id']])) {
+                try { Log::error('MARKETPLACE_CANCEL_CURSOR_PENDING'); } catch (\Throwable $ignored) {}
+            }
+        } catch (\Throwable $error) {
+            try { Log::error('MARKETPLACE_CANCEL_SCAN_PENDING'); } catch (\Throwable $ignored) {}
+        }
         //系统预设取消订单时间段
         $keyValue = ['order_cancel_time', 'order_activity_time', 'order_bargain_time', 'order_seckill_time', 'order_pink_time'];
         //获取配置
@@ -2221,7 +2945,7 @@ HTML;
                         //修改订单状态
                         $res = $res && $this->dao->update($order['id'], ['is_cancel' => 1, 'mark' => '订单未支付已超过系统预设时间']);
                         if (!$res) {
-                            Log::error('订单号' . $order['order_id'] . '自动取消订单失败');
+                            RuntimeLog::orderMaintenanceDiagnostic(app(), 'order.cancel_returned_false');
                         }
                         return true;
                     });
@@ -2231,7 +2955,7 @@ HTML;
                     $cartInfo = $cartServices->getOrderCartInfo((int)$order['id']);
 
                 } catch (\Throwable $e) {
-                    Log::error('自动取消订单失败,失败原因:' . $e->getMessage(), $e->getTrace());
+                    RuntimeLog::orderMaintenanceDiagnostic(app(), 'order.cancel_exception', $e);
                 }
             }
         }
@@ -2372,6 +3096,8 @@ HTML;
         } else {
             throw new ApiException('订单不存在');
         }
+        // V1 marketplace orders share store_order but never use friend pay: refuse before any detail is read.
+        MarketplaceTradePolicy::assertLegacyOrder($orderInfo);
         $orderInfo = $this->tidyOrder($orderInfo, true);
         /** @var UserServices $userServices */
         $userServices = app()->make(UserServices::class);
@@ -2399,14 +3125,18 @@ HTML;
      * 获取退货商品列表
      * @param array $cart_ids
      * @param int $id
+     * @param int $uid Authenticated customer UID; required for this customer preparation reader.
      * @return array
      * @throws \think\db\exception\DataNotFoundException
      * @throws \think\db\exception\DbException
      * @throws \think\db\exception\ModelNotFoundException
      */
-    public function refundCartInfoList(array $cart_ids = [], int $id = 0)
+    public function refundCartInfoList(array $cart_ids, int $id, int $uid)
     {
-        $orderInfo = $this->dao->get($id);
+        if ($uid < 1) {
+            throw new ApiException('订单不存在');
+        }
+        $orderInfo = $this->dao->get(['id' => $id, 'uid' => $uid]);
         if (!$orderInfo) {
             throw new ApiException('订单不存在');
         }
@@ -2512,177 +3242,7 @@ HTML;
     {
         $order = $this->getUserOrderDetail($uni, $uid, ['split', 'invoice', 'user']);
         if (!$order) throw new ApiException('商品不存在');
-        $order = $order->toArray();
-        $splitNum = [];
-        //是否开启门店自提
-        $store_self_mention = sys_config('store_self_mention');
-        //关闭门店自提后 订单隐藏门店信息
-        if ($store_self_mention == 0) $order['shipping_type'] = 1;
-        if ($order['verify_code']) {
-            $verify_code = $order['verify_code'];
-            $verify[] = substr($verify_code, 0, 4);
-            $verify[] = substr($verify_code, 4, 4);
-            $verify[] = substr($verify_code, 8);
-            $order['_verify_code'] = implode(' ', $verify);
-        }
-        $order['add_time_y'] = date('Y-m-d', $order['add_time']);
-        $order['add_time_h'] = date('H:i:s', $order['add_time']);
-        $order['system_store'] = false;
-        if ($order['store_id']) {
-            /** @var SystemStoreServices $storeServices */
-            $storeServices = app()->make(SystemStoreServices::class);
-            $order['system_store'] = $storeServices->getStoreDispose($order['store_id']);
-        }
-        $order['code'] = '';
-        if (($order['shipping_type'] === 2 || $order['delivery_uid'] != 0) && $order['verify_code']) {
-//            $name = $order['verify_code'] . '.jpg';
-//            /** @var SystemAttachmentServices $attachmentServices */
-//            $attachmentServices = app()->make(SystemAttachmentServices::class);
-//            $imageInfo = $attachmentServices->getInfo(['name' => $name]);
-//            $siteUrl = sys_config('site_url');
-//            if (!$imageInfo) {
-//                $imageInfo = PosterServices::getQRCodePath($order['verify_code'], $name);
-//                if (is_array($imageInfo)) {
-//                    $attachmentServices->attachmentAdd($imageInfo['name'], $imageInfo['size'], $imageInfo['type'], $imageInfo['dir'], $imageInfo['thumb_path'], 1, $imageInfo['image_type'], $imageInfo['time'], 2);
-//                    $url = $imageInfo['dir'];
-//                } else
-//                    $url = '';
-//            } else $url = $imageInfo['att_dir'];
-//            if (isset($imageInfo['image_type']) && $imageInfo['image_type'] == 1) $url = $siteUrl . $url;
-//            $order['code'] = $url;
-            try {
-                $verifyName = 'verify_code_' . $order['verify_code'] . '.jpg';
-                $data = 'verify_code=' . $order['verify_code'];
-                /** @var SystemAttachmentServices $systemAttachmentService */
-                $systemAttachmentService = app()->make(SystemAttachmentServices::class);
-                $imageInfo = $systemAttachmentService->getOne(['name' => $verifyName]);
-                $siteUrl = sys_config('site_url');
-                if (!$imageInfo) {
-                    $res = MiniProgramService::appCodeUnlimitService($data, 'pages/admin/order_cancellation/index', 280);
-                    if (!$res) throw new ApiException('小程序核销码生成失败');
-                    $uploadType = (int)sys_config('upload_type', 1);
-                    $upload = UploadService::init();
-                    $res = (string)EntityBody::factory($res);
-                    $res = $upload->to('routine/product')->validate()->setAuthThumb(false)->stream($res, $verifyName);
-                    if ($res === false) throw new ApiException('小程序核销码生成失败');
-                    $imageInfo = $upload->getUploadInfo();
-                    $imageInfo['image_type'] = $uploadType;
-                    if ($imageInfo['image_type'] == 1) $remoteImage = PosterServices::remoteImage($siteUrl . $imageInfo['dir']);
-                    else $remoteImage = PosterServices::remoteImage($imageInfo['dir']);
-                    if (!$remoteImage['status']) throw new ApiException('小程序核销码生成失败');
-                    $systemAttachmentService->save([
-                        'name' => $imageInfo['name'],
-                        'att_dir' => $imageInfo['dir'],
-                        'satt_dir' => $imageInfo['thumb_path'],
-                        'att_size' => $imageInfo['size'],
-                        'att_type' => $imageInfo['type'],
-                        'image_type' => $imageInfo['image_type'],
-                        'module_type' => 2,
-                        'time' => time(),
-                        'pid' => 1,
-                        'type' => 2
-                    ]);
-                    $url = $imageInfo['dir'];
-                } else $url = $imageInfo['att_dir'];
-                if ($imageInfo['image_type'] == 1) $url = $siteUrl . $url;
-                $order['code'] = $url;
-            } catch (\Exception $e) {
-            }
-        }
-        $order['mapKey'] = sys_config('tengxun_map_key');
-        $order['yue_pay_status'] = (int)sys_config('balance_func_status') && (int)sys_config('yue_pay_status') == 1 ? (int)1 : (int)2;//余额支付 1 开启 2 关闭
-        $order['pay_weixin_open'] = sys_config('pay_weixin_open') != '0';//微信支付 1 开启 0 关闭
-        $order['ali_pay_status'] = sys_config('ali_pay_status', '0') != '0';//支付包支付 1 开启 0 关闭
-        $order['friend_pay_status'] = (int)sys_config('friend_pay_status') ?? 0;//好友代付 1 开启 0 关闭
-        $orderData = $this->tidyOrder($order, true, true);
-        $vipTruePrice = $memberPrice = $levelPrice = 0;
-        foreach ($orderData['cartInfo'] ?? [] as $key => $cart) {
-            $vipTruePrice = bcadd((string)$vipTruePrice, (string)$cart['vip_sum_truePrice'], 2);
-            if ($cart['price_type'] == 'member') $memberPrice = bcadd((string)$memberPrice, (string)$cart['vip_sum_truePrice'], 2);
-            if ($cart['price_type'] == 'level') $levelPrice = bcadd((string)$levelPrice, (string)$cart['vip_sum_truePrice'], 2);
-            if (isset($splitNum[$cart['id']])) {
-                $orderData['cartInfo'][$key]['cart_num'] = $cart['cart_num'] - $splitNum[$cart['id']];
-                if ($orderData['cartInfo'][$key]['cart_num'] == 0) unset($orderData['cartInfo'][$key]);
-            }
-        }
-        $orderData['cartInfo'] = array_merge($orderData['cartInfo']);
-        $orderData['vip_true_price'] = $vipTruePrice;
-        $orderData['levelPrice'] = $levelPrice;
-        $orderData['memberPrice'] = $memberPrice;
-        $economize = $services->get(['order_id' => $order['order_id']], ['postage_price', 'member_price']);
-        if ($economize) {
-            $orderData['postage_price'] = $economize['postage_price'];
-            $orderData['member_price'] = $economize['member_price'];
-        } else {
-            $orderData['postage_price'] = 0;
-            $orderData['member_price'] = 0;
-        }
-        $orderData['routine_contact_type'] = sys_config('routine_contact_type', 0);
-        /** @var UserInvoiceServices $userInvoice */
-        $userInvoice = app()->make(UserInvoiceServices::class);
-        $invoice_func = $userInvoice->invoiceFuncStatus();
-        $orderData['invoice_func'] = $invoice_func['invoice_func'];
-        $orderData['special_invoice'] = $invoice_func['special_invoice'];
-        $orderData['refund_cartInfo'] = $orderData['cartInfo'];
-        $orderData['refund_total_num'] = $orderData['total_num'];
-        $orderData['refund_pay_price'] = $orderData['pay_price'];
-        $orderData['is_apply_refund'] = true;
-        $orderData['help_info'] = [
-            'pay_uid' => $orderData['pay_uid'],
-            'pay_nickname' => '',
-            'pay_avatar' => '',
-            'help_status' => 0
-        ];
-        $orderData['gift_user_info'] = [
-            'gift_uid' => $orderData['gift_uid'],
-            'gift_nickname' => '',
-            'gift_avatar' => '',
-        ];
-        if ($orderData['uid'] != $orderData['pay_uid']) {
-            /** @var UserServices $userServices */
-            $userServices = app()->make(UserServices::class);
-            $payUser = $userServices->get($orderData['pay_uid'], ['nickname', 'avatar']);
-            $orderData['help_info'] = [
-                'pay_uid' => $orderData['pay_uid'],
-                'pay_nickname' => $payUser['nickname'],
-                'pay_avatar' => $payUser['avatar'],
-                'help_status' => 1
-            ];
-        }
-        if ($orderData['gift_uid'] != 0) {
-            /** @var UserServices $userServices */
-            $userServices = app()->make(UserServices::class);
-            $giftUser = $userServices->get($orderData['gift_uid'], ['nickname', 'avatar']);
-            $orderData['gift_user_info'] = [
-                'gift_uid' => $orderData['gift_uid'],
-                'gift_nickname' => $giftUser['nickname'],
-                'gift_avatar' => $giftUser['avatar'],
-            ];
-        }
-        // 判断是否开启小程序订单管理
-        $orderData['order_shipping_open'] = false;
-        if (sys_config('order_shipping_open', 0) && $order['pay_price'] > 0 && $order['is_channel'] == 1 && $order['pay_type'] == 'weixin' && MiniOrderService::isManaged()) {
-            // 判断是否存在子未收货子订单
-            if ($order['pid'] > 0) {
-                if ($this->checkSubOrderNotTake((int)$order['pid'], (int)$order['id'])) {
-                    $orderData['order_shipping_open'] = true;
-                }
-            } else {
-                $orderData['order_shipping_open'] = true;
-            }
-
-        }
-        $orderData['is_refund_available'] = $this->isRefundAvailable((int)$order['id']);
-
-        $orderData['gift_key'] = $orderData['gift_code'] = '';
-        if ($order['is_gift'] == 1) {
-            $orderData['gift_key'] = md5($order['id'] . '_' . $order['order_id'] . '_' . $order['uid']);
-            /** @var QrcodeServices $qrcodeService */
-            $qrcodeService = app()->make(QrcodeServices::class);
-            $orderData['gift_code'] = $qrcodeService->getRoutineQrcodePath($order['id'], $order['uid'], 7, ['gift_key' => $orderData['gift_key']]);
-        }
-        $orderData['avatar'] = set_file_url($orderData['avatar']);
-        return $orderData;
+        return $this->formatSelectedOrderDetail($services,$order,$uid);
     }
 
     /**
@@ -2716,11 +3276,13 @@ HTML;
      */
     public function checkShipping($uid, $cartIds, $new)
     {
+        $catalog = app()->make(\app\services\marketplace\PublicCatalogServices::class);
         if ($new) {
             $cartIds = explode(',', $cartIds);
             $cartInfo = [];
             foreach ($cartIds as $key) {
-                $info = CacheService::get($key);
+                $payload = CacheService::get($key);
+                $info = $payload ? $catalog->temporaryCartData($payload, (int)$uid) : null;
                 if ($info) {
                     $cartInfo[] = $info;
                 }
@@ -2728,14 +3290,17 @@ HTML;
         } else {
             /** @var StoreCartServices $cartServices */
             $cartServices = app()->make(StoreCartServices::class);
-            $cartInfo = $cartServices->getCartList(['uid' => $uid, 'status' => 1, 'id' => $cartIds], 0, 0, ['productInfo', 'attrInfo']);
+            $cartInfo = $cartServices->getCartList(['uid' => $uid, 'status' => 1, 'is_pay' => 0, 'is_new' => 0, 'is_del' => 0, 'id' => $cartIds], 0, 0, ['productInfo', 'attrInfo']);
         }
         if (!$cartInfo) {
             throw new ApiException('数据不存在');
         }
         $arr = [];
         foreach ($cartInfo as $item) {
-            $arr[] = $item['productInfo']['logistics'];
+            if ($catalog->cartIdentity($item, (int)$uid) === null) throw new ApiException('商品已下架或规格已失效');
+            $current = $catalog->freshCart($item, (int)$uid);
+            if ($current === null) throw new ApiException('商品已下架或规格已失效');
+            $arr[] = $current['productInfo']['logistics'];
         }
         $res = array_unique(explode(',', implode(',', $arr)));
         if (count($res) == 2) {
@@ -2771,6 +3336,7 @@ HTML;
             'change_type' => ['take_delivery', 'user_take_delivery']
         ], 30);
         foreach ($orderList as $item) {
+            MarketplaceTradePolicy::assertLegacyOrder($item);
             AutoCommentJob::dispatch([$item['id'], $item['cart_id']]);
         }
         return true;
@@ -2790,6 +3356,11 @@ HTML;
      */
     public function getCashierInfo(int $uid, string $orderId, string $type)
     {
+        if ($type === 'order') {
+            $info = $this->dao->get(['order_id' => $orderId], ['id', 'pay_price', 'add_time', 'combination_id', 'seckill_id', 'bargain_id', 'pay_postage', 'is_gift', 'marketplace_trade_version']);
+            if (!$info) throw new PayException('您支付的订单不存在');
+            MarketplaceTradePolicy::assertLegacyOrder($info->toArray());
+        }
         //支付类型开关
         $data = [
             'ali_pay_status' => sys_config('ali_pay_status', '0') != '0',
@@ -2805,10 +3376,6 @@ HTML;
 
         switch ($type) {
             case 'order':
-                $info = $this->dao->get(['order_id' => $orderId], ['id', 'pay_price', 'add_time', 'combination_id', 'seckill_id', 'bargain_id', 'pay_postage', 'is_gift']);
-                if (!$info) {
-                    throw new PayException('您支付的订单不存在');
-                }
                 $orderCancelTime = sys_config('order_cancel_time', 0);
                 $orderActivityTime = sys_config('order_activity_time', 0);
                 if ($info->combination_id) {
@@ -3003,6 +3570,7 @@ HTML;
         } else {
             throw new ApiException('订单不存在');
         }
+        self::assertSavedGift($orderInfo);
         $orderInfo = $this->tidyOrder($orderInfo, true);
         /** @var UserServices $userServices */
         $userServices = app()->make(UserServices::class);
@@ -3040,13 +3608,23 @@ HTML;
         ];
     }
 
+    /** Gift entries accept only saved legacy orders bought as gifts; V1 marketplace orders are never gifts. */
+    private static function assertSavedGift(array $order): void
+    {
+        MarketplaceTradePolicy::assertLegacyOrder($order);
+        if ((int)($order['is_gift'] ?? 0) !== 1) {
+            throw new ApiException('礼物不存在');
+        }
+    }
+
     public function receiveGift($uid, $oid, $gift_key, $shipping_type, $name, $phone, $address_id = 0, $store_id = 0)
     {
         $orderInfo = $this->dao->get($oid);
         if (!$orderInfo) {
             throw new AdminException('订单不存在');
         }
-        if ($gift_key != md5($orderInfo['id'] . '_' . $orderInfo['order_id'] . '_' . $orderInfo['uid'])) {
+        self::assertSavedGift($orderInfo->getData());
+        if ($gift_key !=md5($orderInfo['id'] . '_' . $orderInfo['order_id'] . '_' . $orderInfo['uid'])) {
             throw new AdminException('领取失败');
         }
         if ($orderInfo['refund_status'] != 0) {

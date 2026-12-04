@@ -1,7 +1,11 @@
 <template>
   <div class="chat-box">
     <div class="head-box">
-      <div class="back" v-db-click @click="goBack"><span class="iconfont iconfanhui"></span></div>
+      <button class="back" type="button" aria-label="返回会话列表" v-db-click @click="goBack">
+        <svg class="chat-action-icon" viewBox="0 0 1024 1024" aria-hidden="true" focusable="false">
+          <use href="#iconfanhui" xlink:href="#iconfanhui"></use>
+        </svg>
+      </button>
       <div class="title">{{ nickname }} - 对话详情</div>
     </div>
     <div class="chat-scroll-box">
@@ -16,12 +20,13 @@
         <div class="slot-refresh" slot="refresh-deactive"></div>
         <div class="slot-refresh" slot="refresh-beforeDeactive"></div>
         <div id="chatBox" class="chat" ref="chat" style="padding: 0.3rem 0.3rem 0">
+          <p v-if="chatMaterialNotice" role="status">{{ chatMaterialNotice }}</p>
           <div v-for="(item, index) in records" :key="index" :id="`chat_${item.id}`">
             <div class="day-box" v-if="item.show">{{ item.time }}</div>
             <div class="chat-item" :class="{ 'right-box': item.uid == kefuInfo.uid }">
               <img
                 class="avatar"
-                v-lazy="item.avatar"
+                v-lazy="item.avatar || defaultAvatar"
                 mode=""
                 v-db-click
                 @click="goUserInfo(item, item.uid == kefuInfo.uid)"
@@ -29,7 +34,7 @@
               <!-- 消息 -->
               <div class="msg-box" v-if="item.msn_type == 1" v-html="item.msn"></div>
               <!-- 图片 -->
-              <div class="img-box" v-if="item.msn_type == 3" v-viewer><img v-lazy="item.msn" mode="widthFix" /></div>
+              <div class="img-box platform-chat-material-viewer" v-if="item.msn_type == 3" v-viewer><img v-if="chatMaterialImage(item)" v-lazy="chatMaterialImage(item)" mode="widthFix" alt="聊天图片" /><span v-else role="status">原图尚未读取</span></div>
               <!-- 商品 -->
               <div class="product-box" v-if="item.msn_type == 5" v-db-click @click="goProduct(item)">
                 <img v-lazy="item.productInfo.image" mode="widthFix" />
@@ -39,7 +44,11 @@
                 </div>
               </div>
               <!-- 订单 -->
-              <div class="order-box" v-if="item.msn_type == 6" v-db-click @click="goOrderDetail(item)">
+              <PlatformChatOrderCard
+                v-if="item.msn_type == 6 && item.orderInfo && item.orderInfo.scope === 'platform_chat_order_card_v1' && item.orderInfo.marketplace_trade_version === 1"
+                :order="item.orderInfo"
+              />
+              <div class="order-box" v-else-if="item.msn_type == 6 && item.orderInfo" v-db-click @click="goOrderDetail(item)">
                 <div class="title">订单ID: {{ item.orderInfo.order_id }}</div>
                 <div class="info">
                   <img v-lazy="item.orderInfo.cartInfo[0].productInfo.image" />
@@ -58,7 +67,11 @@
       <div class="words" v-db-click @click="showWords"><span class="iconfont iconhuashu1"></span></div>
       <div class="input-box">
         <el-input v-model="con" placeholder="请输入内容" style="font-size: 0.28rem" />
-        <span class="iconfont iconfasong" v-db-click @click="sendText" :class="{ isSend: isSend }"></span>
+        <button class="send-button" type="button" aria-label="发送" :disabled="!isSend || !chatReady" @click="sendText">
+          <svg class="chat-action-icon" viewBox="0 0 1024 1024" aria-hidden="true" focusable="false">
+            <use href="#iconfasong" xlink:href="#iconfasong"></use>
+          </svg>
+        </button>
       </div>
       <div class="emoji" v-db-click @click="openBox(1)"><span class="iconfont iconbiaoqing2"></span></div>
       <div class="more" v-db-click @click="openBox(2)"><span class="iconfont icongengduozhankai1"></span></div>
@@ -67,6 +80,7 @@
     <div class="tool-wrapper" v-if="isTool">
       <div class="tool-item">
         <el-upload
+          :disabled="chatMaterialBusy || chatMaterialBlocked || !chatReady"
           :show-file-list="false"
           :action="fileUrl"
           class="mr10 mb10"
@@ -120,13 +134,16 @@
             </el-radio>
           </el-radio-group>
         </div>
-        <el-button class="btn" v-db-click @click="confirm">确定</el-button>
+        <p v-if="transferNotice" role="status">{{ transferNotice }}</p>
+        <el-button class="btn" :loading="transferBusy" :disabled="transferPending" v-db-click @click="confirm">确定</el-button>
       </div>
     </div>
   </div>
 </template>
 
 <script>
+import { platformChatMaterialMixin } from '@/api/platform-chat-materials';
+import PlatformChatOrderCard from '../components/PlatformChatOrderCard.vue';
 var mp3 = require('@/assets/video/notice.mp3');
 var mp3 = new Audio(mp3);
 import Setting from '@/setting';
@@ -134,7 +151,8 @@ import words from '../components/words';
 import { Socket } from '@/libs/socket';
 import util from '@/libs/util';
 import emojiList from '@/utils/emoji';
-import { serviceList, speeChcraft, transferList, serviceCate, serviceTransfer } from '@/api/kefu';
+import { serviceList, speeChcraft, transferList, serviceCate, serviceTransferGuarded } from '@/api/kefu';
+import { platformChatTransferPending } from '@/api/platform-chat-materials';
 import { getCookies, removeCookies, setCookies } from '@/libs/util';
 import { isPicUpload } from '@/utils';
 
@@ -151,9 +169,11 @@ const chunk = function (arr, num) {
 };
 
 export default {
+  mixins: [platformChatMaterialMixin],
   name: 'adminChat_index',
   data() {
     return {
+      defaultAvatar: require('@/assets/images/moren.jpg'),
       ops: {
         vuescroll: {
           mode: 'slide',
@@ -195,6 +215,9 @@ export default {
 
       con: '',
       toUid: '',
+      socket: null,
+      chatReady: false,
+      reconnectTimer: null,
       limit: 15,
       upperId: 0,
       chatList: [],
@@ -211,12 +234,19 @@ export default {
       fileUrl: '',
       tourist: 0,
       activeKF: '',
+      transferBusy: false,
+      transferNotice: '',
     };
   },
+  watch: {
+    isTransfer(value) { if (value && this.transferPending && !this.transferBusy) this.transferNotice = '此前转接结果尚未确认，请先查看原聊天记录'; },
+  },
   components: {
+    PlatformChatOrderCard,
     words,
   },
   computed: {
+    transferPending() { return this.transferBusy || platformChatTransferPending(() => ({ ...this.platformChatContext(), active: this.isTransfer })); },
     isSend() {
       if (this.con.length == 0) {
         return false;
@@ -249,60 +279,78 @@ export default {
     Promise.all([this.getChatList(), this.getTransferList()]);
   },
   mounted() {
-    window.document.title = `${this.$route.query.nickname || ''} - 对话详情`;
-    // 上传头部token
+    window.document.title = this.nickname + ' - 对话详情';
     this.header['Authori-zation'] = 'Bearer ' + getCookies('kefu_token');
-    let isLogin = JSON.parse(sessionStorage.getItem('wsLogin'));
     Socket.then((ws) => {
-      let that = this;
-      if (isLogin) {
-        ws.send({
-          data: {
-            id: this.toUid,
-          },
-          type: 'to_chat',
-        });
-      } else {
-        ws.send({
-          type: 'kefu_login',
-          data: getCookies('kefu_token'),
-        });
-      }
-      // 消息接收
-      ws.$on(['reply', 'chat'], (data) => {
-        if (data.msn_type == 1 || data.msn_type == 2) {
-          data.msn = this.replace_em(data.msn);
-        }
-        // if (data.msn_type == 5)
-        this.chatList.push(data);
-
-        this.$refs['scrollBox'].refresh();
-        this.$nextTick(() => {
-          this.scrollBom();
-        });
-      });
-      ws.$on('reply', (data) => {
-        // mp3.play();
-      });
-      ws.$on('socket_error', () => {
-        this.$util.Tips({
-          title: '连接失败',
-        });
-      });
-    });
-    this.$nextTick(() => {});
+      if (this._isDestroyed || this._isBeingDestroyed) return;
+      this.socket = ws;
+      ws.$on(['reply', 'chat'], this.onChatMessage);
+      ws.$on('socket_error', this.onChatConnectionError);
+      ws.$on('socket_open', this.onSocketOpen);
+      ws.$on('close', this.onSocketClose);
+      this.joinChatRoom().catch(this.onChatConnectionError);
+    }).catch(this.onChatConnectionError);
   },
   beforeDestroy() {
-    Socket.then((ws) => {
-      ws.send({
-        data: {
-          id: 0,
-        },
-        type: 'to_chat',
-      });
-    });
+    clearTimeout(this.reconnectTimer);
+    if (this.socket) {
+      if (this.chatReady && this.socket.isAuthenticated('kefu')) {
+        this.socket.send({ type: 'to_chat', data: { id: 0 } }).catch(() => {});
+      }
+      this.socket.$off(['reply', 'chat'], this.onChatMessage);
+      this.socket.$off('socket_error', this.onChatConnectionError);
+      this.socket.$off('socket_open', this.onSocketOpen);
+      this.socket.$off('close', this.onSocketClose);
+    }
+    this.chatReady = false;
   },
   methods: {
+    platformChatRows() { return this.chatList; },
+    platformChatContext() {
+      const socket = this.socket, identity = socket && socket.identity || {};
+      const token = getCookies('kefu_token') || '', kind = 'kefu';
+      const rawTourist = this.$route.query.is_tourist;
+      const tourist = rawTourist === undefined || rawTourist === 0 || rawTourist === '0' ? 0 : rawTourist === 1 || rawTourist === '1' ? 1 : null;
+      return { kind, uid: Number(identity.uid), peer: Number(this.toUid), tourist, serviceId: Number(this.kefuInfo.id),
+        token, tokenSource: kind === 'guest' ? 'guest' : 'kefu-cookie', expiresAt: this.guestExpiresAt || 0,
+        route: this.$route.fullPath, ready: !this._isDestroyed && !this._isBeingDestroyed && !this._inactive && this.chatReady === true
+          && !!socket && socket.isAuthenticated(kind) && socket.authenticatedCredential === token && Number(this.kefuInfo.uid) === Number(identity.uid) };
+    },
+
+    async joinChatRoom() {
+      const ws = await Socket;
+      this.socket = ws;
+      await ws.authenticate('kefu_login', getCookies('kefu_token'), this.$wechat.isWeixin() ? 1 : 3);
+      if (this._isDestroyed || this._isBeingDestroyed) return;
+      await ws.send({ type: 'to_chat', data: { id: Number(this.toUid) } });
+      this.chatReady = Number(this.toUid) !== 0;
+    },
+    onSocketOpen(key) {
+      if (key === 2) this.joinChatRoom().catch(this.onChatConnectionError);
+    },
+    onSocketClose(data) {
+      this.chatMaterialUncertain();
+      if (data.key !== 2) return;
+      this.chatReady = false;
+      if (data.serverClose && data.serverClose !== 'timeout') return;
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = setTimeout(() => {
+        if (!this._isDestroyed && !this._isBeingDestroyed && this.socket) {
+          this.socket.init(2).catch(this.onChatConnectionError);
+        }
+      }, 2000);
+    },
+    onChatConnectionError() {
+      this.chatMaterialUncertain();
+      this.chatReady = false;
+      this.$message.error('聊天室连接未完成');
+    },
+    onChatMessage(data) {
+      if (data.msn_type == 1 || data.msn_type == 2) data.msn = this.replace_em(data.msn);
+      this.chatList.push(data);
+      if (this.$refs.scrollBox) this.$refs.scrollBox.refresh();
+      this.$nextTick(() => { if (this.$refs.scrollBox) this.scrollBom(); });
+    },
     goBack() {
       this.$router.go(-1);
     },
@@ -311,7 +359,7 @@ export default {
     },
     // 用户详情
     goUserInfo(item, status) {
-      if (!status) {
+      if (!status && Number(this.$route.query.is_tourist) !== 1 && Number(item.uid) > 0) {
         this.$router.push({
           path: `/kefu/user/index/${item.uid}/${item.type}`,
         });
@@ -319,7 +367,8 @@ export default {
     },
     // 上传之前
     beforeUpload(file) {
-      return isPicUpload(file);
+      if (!isPicUpload(file)) return false;
+      return this.chatMaterialBeforeUpload(file).then((legacy) => legacy ? true : Promise.reject());
     },
     // 上传成功
     handleSuccess(res, file, fileList) {
@@ -383,22 +432,23 @@ export default {
       this.isTransfer = false;
     },
     // 转接确认
-    confirm() {
+    async confirm() {
+      if (this.transferPending) { this.transferNotice = '此前转接结果尚未确认，请先查看原聊天记录'; return; }
       if (this.activeKF) {
-        serviceTransfer({
+        this.transferBusy = true; this.transferNotice = '';
+        try {
+        const res = await serviceTransferGuarded({
           uid: this.toUid,
           kefuToUid: this.activeKF,
-        })
-          .then((res) => {
+        }, () => ({ ...this.platformChatContext(), active: this.isTransfer && !this._isDestroyed && !this._isBeingDestroyed }));
+            if (!this.isTransfer || this._isDestroyed || this._isBeingDestroyed) return;
             this.transferList.forEach((el, index) => {
               el.isCheck = false;
             });
             this.$message.success(res.msg);
             this.isTransfer = false;
-          })
-          .catch((error) => {
-            this.$message.error(error.msg);
-          });
+        } catch (error) { this.transferNotice = error.message || '转接结果尚未确认，请查看原聊天记录'; }
+        finally { this.transferBusy = false; }
       } else {
         this.$message.error('请选择转接客服');
       }
@@ -435,8 +485,8 @@ export default {
         });
         let selector = '';
         if (this.upperId == 0) {
-          selector = `chat_${res.data[res.data.length - 1].id}`;
-        } else {
+          if (res.data.length) selector = `chat_${res.data[res.data.length - 1].id}`;
+        } else if (this.chatList.length) {
           selector = `chat_${this.chatList[0].id}`;
         }
         this.selector = selector;
@@ -446,9 +496,11 @@ export default {
         this.$nextTick(() => {
           this.$emit('change', true);
           this.$refs['scrollBox'].refresh();
-          if (this.upperId == 0) {
+          if (this.upperId == 0 && selector) {
             setTimeout((res) => {
-              let num = parseFloat(document.getElementById(selector).offsetTop) - 60;
+              const anchor = document.getElementById(selector);
+              if (!anchor) return;
+              let num = parseFloat(anchor.offsetTop) - 60;
               this.$refs['scrollBox'].scrollTo(
                 {
                   y: num,
@@ -470,26 +522,22 @@ export default {
     },
     // ws发送
     sendMsg(msn, type) {
-      let obj = {
+      if (!this.chatReady || !this.socket || !this.socket.isAuthenticated('kefu')) {
+        return this.$message.error('聊天室身份尚未确认');
+      }
+      return this.socket.send({
         type: 'chat',
-        data: {
-          msn,
-          type,
-          to_uid: this.toUid,
-        },
-      };
-      Socket.then((ws) => {
-        ws.send(obj);
-      });
+        data: { msn, type, to_uid: Number(this.toUid) },
+        form_type: this.$wechat.isWeixin() ? 1 : 3,
+      }).catch(this.onChatConnectionError);
     },
     // 图片上传
     uploadImg() {
-      let self = this;
-      self.$util.uploadImageOne('upload/image', function (res) {
-        if (res.status == 200) {
-          self.sendMsg(res.data.url, 3);
-        }
-      });
+      const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*';
+      input.onchange = async () => { const file = input.files && input.files[0]; if (!file || !isPicUpload(file)) return;
+        if (!(await this.chatMaterialBeforeUpload(file))) return;
+        await this.chatMaterialLegacyFile(file);
+      }; input.click();
     },
     // 常用于选择
     selectWords(item) {
@@ -548,6 +596,7 @@ export default {
       this.isWords = false;
     },
     handleActivate(vm, refreshDom) {
+      if (!this.chatList.length) return;
       this.upperId = this.chatList[0].id;
     },
     handleStart(vm, refreshDom, done) {
@@ -564,7 +613,10 @@ export default {
       });
     },
     handleDeactivate(vm, refreshDom) {
-      let num = parseFloat(document.getElementById(this.selector).offsetTop) - 60;
+      if (!this.selector) return;
+      const anchor = document.getElementById(this.selector);
+      if (!anchor) return;
+      let num = parseFloat(anchor.offsetTop) - 60;
       this.$refs['scrollBox'].scrollTo(
         {
           y: num,
@@ -580,6 +632,10 @@ html,
 body {
   font-size: 50px;
 }
+#iconfanhui path,
+#iconfasong path {
+  fill: currentColor;
+}
 </style>
 <style lang="scss" scoped>
 .head-box {
@@ -589,15 +645,44 @@ body {
   justify-content: center;
   color: #fff;
   height: 45px;
+  flex-shrink: 0;
   background: linear-gradient(85deg, #3875ea 0%, #1890fc 100%);
-  span {
+  .back {
     position: absolute;
     width: 45px;
-    height: 100%;
+    height: 45px;
     left: 0;
     top: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    box-sizing: border-box;
     text-align: center;
-    line-height: 45px;
+    &:focus-visible {
+      outline: 0;
+      box-shadow: inset 0 0 0 2px currentColor;
+    }
+    &:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.16);
+    }
+  }
+  .title {
+    width: 100%;
+    padding: 0 45px;
+    box-sizing: border-box;
+    text-align: center;
+  }
+  .chat-action-icon {
+    width: 24px;
+    height: 24px;
+    fill: currentColor;
+    flex-shrink: 0;
+    pointer-events: none;
   }
 }
 .chat-box {
@@ -638,7 +723,8 @@ body {
   .footer-box {
     display: flex;
     align-items: center;
-    height: 1rem;
+    height: 50px;
+    flex-shrink: 0;
     padding: 0 0.3rem;
     color: rgba(0, 0, 0, 0.8);
     background: #f7f7f7;
@@ -649,18 +735,20 @@ body {
       display: flex;
       align-items: center;
       width: 4.92rem;
-      height: 0.64rem;
-      padding-right: 0.05rem;
+      height: 44px;
+      min-width: 0;
       margin-left: 0.18rem;
       background-color: #fff;
-      border-radius: 0.32rem;
-      overflow: hidden;
+      border-radius: 22px;
 
-      input {
+      .el-input {
         flex: 1;
+        min-width: 0;
+      }
+      ::v-deep .el-input__inner {
+        height: 44px;
+        line-height: 44px;
         padding-left: 0.2rem;
-        height: 100%;
-        border: transparent !important;
       }
       ::v-deep .el-input__inner,
       .el-input__inner:hover,
@@ -668,13 +756,39 @@ body {
         border: transparent;
         box-shadow: none;
       }
-      .iconfont {
-        font-size: 0.5rem;
-        color: #ccc;
-        font-weight: normal;
-      }
-      .isSend {
+      .send-button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 44px;
+        height: 44px;
+        flex: 0 0 44px;
+        padding: 0;
+        border: 0;
+        border-radius: 22px;
+        background: transparent;
         color: #3875ea;
+        cursor: pointer;
+        box-sizing: border-box;
+        &:focus-visible {
+          outline: 0;
+          box-shadow: inset 0 0 0 2px currentColor;
+        }
+        &:hover:not(:disabled) {
+          background: #e8f0ff;
+        }
+        &:disabled {
+          color: #b3b8c2;
+          background: #f0f2f5;
+          cursor: not-allowed;
+        }
+        .chat-action-icon {
+          width: 24px;
+          height: 24px;
+          fill: currentColor;
+          flex-shrink: 0;
+          pointer-events: none;
+        }
       }
     }
     .emoji .iconfont {
@@ -867,6 +981,12 @@ body {
     display: flex;
     margin-bottom: 0.36rem;
     font-size: 0.28rem;
+    .platform-chat-order-card {
+      flex: 0 1 4.52rem;
+      width: 4.52rem;
+      max-width: calc(100% - 1.02rem);
+      margin-left: 0.22rem;
+    }
     .avatar {
       width: 0.8rem;
       height: 0.8rem;
@@ -952,6 +1072,10 @@ body {
     }
     &.right-box {
       flex-direction: row-reverse;
+      .platform-chat-order-card {
+        margin-left: 0;
+        margin-right: 0.22rem;
+      }
       .msg-box {
         margin-left: 0;
         margin-right: 0.22rem;

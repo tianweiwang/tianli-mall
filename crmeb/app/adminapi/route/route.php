@@ -36,6 +36,7 @@ Route::group(function () {
     Route::get('index', 'Test/index')->option(['real_name' => '测试地址']);
     //扫码上传图片
     Route::post('image/scan_upload', 'PublicController/scanUpload')->option(['real_name' => '扫码上传图片']);
+    Route::post('image/product_scan_upload', 'PublicController/productScanUpload')->option(['real_name' => '商品扫码暂存']);
     Route::get('custom_admin_js', 'PublicController/customAdminJs')->option(['real_name' => '测试地址']);
 
 })->middleware(AllowOriginMiddleware::class)->option(['mark' => 'login', 'mark_name' => '登录相关']);
@@ -53,7 +54,8 @@ Route::group(function () {
     Route::get('download/[:key]', 'PublicController/download')->option(['real_name' => '下载文件']);
 })->middleware([
     AllowOriginMiddleware::class,
-   \app\adminapi\middleware\AdminAuthTokenMiddleware::class
+   \app\adminapi\middleware\AdminAuthTokenMiddleware::class,
+   \app\adminapi\middleware\AdminCheckRoleMiddleware::class
 ])->option(['mark' => 'system', 'mark_name' => '系统相关']);
 
 /**

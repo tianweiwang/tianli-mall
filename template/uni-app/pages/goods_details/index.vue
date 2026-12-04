@@ -77,6 +77,7 @@
             @openModal="openModal"
             @goActivity="goActivity"
           ></PageDesign>
+          <marketplaceStore :store="merchantStore" />
         </view>
         <view class="uni-p-b-98"></view>
       </view>
@@ -109,10 +110,14 @@
         :attr="attr"
         :isShow="1"
         :iSplus="1"
+        :iScart="1"
+        :merchant-paused="storeInfo.merchant_accepting_orders === false"
         :limitNum="storeInfo.limit_num"
         :minQty="storeInfo.min_qty"
         :unitName="storeInfo.unit_name"
+        :sale-price-only="realPriceData.real_price == null"
         @myevent="onMyEvent"
+        @goCat="confirmProductWindow"
         @ChangeAttr="ChangeAttr"
         @ChangeCartNum="ChangeCartNum"
         @attrVal="attrVal"
@@ -300,6 +305,8 @@ import specs from "./components/specs/index.vue";
 import serviceModal from "./components/serviceModal/index.vue";
 import PageDesign from "@/subpackage/diyComponents/pageDesign.vue";
 import productBottom from "@/subpackage/diyComponents/productBottom.vue";
+import marketplaceStore from "@/components/marketplaceStore/index.vue";
+import { publicStore, merchantIdentity } from "@/utils/public-store";
 export default {
   components: {
     couponListWindow,
@@ -317,6 +324,7 @@ export default {
     serviceModal,
     PageDesign,
     productBottom,
+    marketplaceStore,
   },
   directives: {
     trigger: {
@@ -353,12 +361,15 @@ export default {
       replyCount: 0, //总评论数量
       reply: [], //评论列表
       storeInfo: {}, //商品详情
+      merchantStore: null,
+      singleSkuUnique: "",
       productValue: [], //系统属性
       couponList: [], //优惠券
       cart_num: 1, //购买数量
       isAuto: false, //没有授权的不会自动授权
       isShowAuth: false, //是否隐藏授权
       isOpen: false, //是否打开属性组件
+      productWindowIntent: "", //本次弹层动作：cart / buy；空值仅选择规格
       actionSheetHidden: true,
       posterImageStatus: false,
       storeImage: "", //海报产品图
@@ -402,11 +413,8 @@ export default {
       svip_price_open: 1,
       is_gift: 0, // 是否支持送礼
       isGiftOrder: 0,
-      realPriceData: {
-        is_vip: 0,
-        price: 0,
-        real_price: 0,
-      },
+      realPriceData: {},
+      realPriceRequest: 0,
     };
   },
   computed: {
@@ -425,7 +433,9 @@ export default {
         if (newV == true) {
           this.getCouponList();
           this.getCartCount();
+          // #ifndef MP
           this.downloadFilePromotionCode();
+          // #endif
           // this.ShareInfo();
         }
       },
@@ -783,6 +793,9 @@ export default {
     ChangeAttr: function (res) {
       let productSelect = this.productValue[res];
       if (!productSelect) {
+        this.$set(this.attr.productSelect, "unique", "");
+        this.$set(this, "attrValue", "");
+        this.setRealPrice(this.storeInfo.id, "");
         this.$util.Tips({
           title: this.$t(`重新选择`),
           success: () => {
@@ -792,11 +805,11 @@ export default {
             this.attr.productSelect.cart_num = 0;
           },
         });
-      } else {
-        this.noGoods = false;
+        return;
       }
+      this.noGoods = false;
       this.$set(this, "selectSku", productSelect);
-      if (productSelect && productSelect.stock > 0) {
+      if (productSelect.stock > 0) {
         this.$set(this.attr.productSelect, "image", productSelect.image);
         // this.$set(this.attr.productSelect, 'price', productSelect.price);
         this.$set(this.attr.productSelect, "stock", productSelect.stock);
@@ -805,10 +818,9 @@ export default {
         // this.$set(this.attr.productSelect, 'vip_price', productSelect.vip_price);
         this.$set(this, "attrValue", res);
         this.$set(this, "attrTxt", this.$t(`已选择`));
-        this.setRealPrice(this.storeInfo.id, productSelect.unique);
+        this.setRealPrice(this.storeInfo.id, productSelect.unique, productSelect);
       } else {
         this.$set(this.attr.productSelect, "image", productSelect.image);
-        this.$set(this.attr.productSelect, "price", productSelect.price);
         this.$set(this.attr.productSelect, "stock", 0);
         this.$set(this.attr.productSelect, "unique", "");
         this.$set(this.attr.productSelect, "cart_num", 0);
@@ -819,14 +831,29 @@ export default {
         );
         this.$set(this, "attrValue", "");
         this.$set(this, "attrTxt", this.$t(`请选择`));
+        this.setRealPrice(this.storeInfo.id, "", productSelect);
       }
     },
-    setRealPrice(id, unique) {
-      realPrice(id, unique).then((res) => {
-        this.realPriceData = res.data;
+    setRealPrice(id, unique, product = this.storeInfo) {
+      const request = ++this.realPriceRequest;
+      const price = product.price ?? this.storeInfo.price;
+      const skuUnique = product.unique || unique || "";
+      this.realPriceData = {
+        price,
+        ot_price: product.ot_price ?? this.storeInfo.ot_price,
+        skuUnique,
+      };
+      this.$set(this.attr.productSelect, "price", price);
+      if (!/^[A-Za-z0-9]{8}$/.test(unique || '')) return false;
+      return realPrice(id, unique).then((res) => {
+        if (request !== this.realPriceRequest || id !== this.storeInfo.id ||
+            unique !== this.attr.productSelect.unique) return;
+        this.realPriceData = { ...res.data, skuUnique };
         this.$set(this.attr.productSelect, "price", res.data.real_price);
         this.$set(this.attr.productSelect, "vip_price", res.data.member_price);
         this.ot_price = res.data.ot_price;
+      }, () => {
+        // 报价未返回时继续显示公开售价。
       });
     },
     /**
@@ -845,6 +872,7 @@ export default {
      */
     getGoodsDetails() {
       let that = this;
+      that.$set(that, "merchantStore", null);
       uni.showLoading({
         title: "加载中",
         mask: true,
@@ -853,6 +881,9 @@ export default {
         .then((res) => {
           uni.hideLoading();
           let storeInfo = res.data.storeInfo;
+          const owner = merchantIdentity(res.data.mer_id);
+          if (!storeInfo || merchantIdentity(storeInfo.mer_id) !== owner) throw new Error('店铺信息暂未完整取得');
+          that.$set(that, "merchantStore", publicStore(res.data.store, owner));
           let good_list = res.data.good_list || [];
           this.is_gift = res.data.storeInfo.is_gift;
           that.$set(that, "storeInfo", storeInfo);
@@ -947,10 +978,11 @@ export default {
           // #ifndef H5
           that.downloadFilestoreImage();
           // #endif
+          this.singleSkuUnique = /^[A-Za-z0-9]{8}$/.test(res.data.spec_unique || '') ? res.data.spec_unique : '';
           if (!res.data.productAttr.length) {
             // 单规格
             that.DefaultSelect();
-            this.setRealPrice(storeInfo.id, res.data.spec_unique);
+            if (this.singleSkuUnique) this.setRealPrice(storeInfo.id, this.singleSkuUnique);
           } else {
             // 多规格
             that.DefaultSelect();
@@ -982,7 +1014,7 @@ export default {
     DefaultSelect: function () {
       let productAttr = this.attr.productAttr;
       let value = [];
-      if (this.storeInfo.default_sku) {
+      if (this.storeInfo.default_sku && Object.prototype.hasOwnProperty.call(this.productValue, this.storeInfo.default_sku)) {
         value = this.storeInfo.default_sku.split(",");
       } else {
         for (var key in this.productValue) {
@@ -1011,7 +1043,7 @@ export default {
         this.$set(this, "attrValue", value.join(","));
         // this.$set(this.attr.productSelect, 'vip_price', productSelect.vip_price);
         this.$set(this, "attrTxt", this.$t(`已选择`));
-        this.setRealPrice(this.storeInfo.id, productSelect.unique);
+        this.setRealPrice(this.storeInfo.id, productSelect.unique, productSelect);
       } else if (!productSelect && productAttr.length) {
         this.$set(
           this.attr.productSelect,
@@ -1038,11 +1070,11 @@ export default {
         );
         this.$set(this.attr.productSelect, "image", this.storeInfo.image);
         this.$set(this.attr.productSelect, "price", this.storeInfo.price);
-        this.$set(this.attr.productSelect, "stock", this.storeInfo.stock);
+        this.$set(this.attr.productSelect, "stock", this.singleSkuUnique ? this.storeInfo.stock : 0);
         this.$set(
           this.attr.productSelect,
           "unique",
-          this.storeInfo.unique || ""
+          this.singleSkuUnique || ""
         );
         this.$set(this.attr.productSelect, "cart_num", this.storeInfo.min_qty);
         this.$set(
@@ -1165,6 +1197,7 @@ export default {
      */
     selecAttr: function () {
       // this.$refs.proSwiper.videoIsPause();
+      this.productWindowIntent = "";
       this.$set(this.attr, "cartAttr", true);
       this.$set(this, "isOpen", true);
     },
@@ -1202,7 +1235,13 @@ export default {
     onMyEvent: function () {
       this.$set(this.attr, "cartAttr", false);
       this.$set(this, "isOpen", false);
+      this.productWindowIntent = "";
       this.isGiftOrder = 0;
+    },
+    confirmProductWindow() {
+      if (this.productWindowIntent === "buy") return this.goCat(true);
+      if (this.productWindowIntent === "cart") return this.goCat();
+      this.onMyEvent();
     },
     /**
      * 打开属性加入购物车
@@ -1226,6 +1265,10 @@ export default {
      * 加入购物车
      */
     goCat(news) {
+      if (this.storeInfo.merchant_accepting_orders === false) return;
+      const selectedUnique = this.attr.productSelect && this.attr.productSelect.unique;
+      if (!/^[A-Za-z0-9]{8}$/.test(selectedUnique || '')) return this.$util.Tips({ title: this.$t(`请选择有效的商品规格`) });
+      this.productWindowIntent = news === true ? "buy" : "cart";
       let that = this,
         productSelect = that.productValue[this.attrValue];
       that.currentPage = false;
@@ -1270,10 +1313,12 @@ export default {
         .then((res) => {
           that.isOpen = false;
           that.attr.cartAttr = false;
+          that.productWindowIntent = "";
           if (news) {
             let url =
               "/pages/goods/order_confirm/index?new=1&cartId=" +
-              res.data.cartId;
+              encodeURIComponent(res.data.cartId);
+            if (!this.isGiftOrder && that.merchantStore) url += "&mer_id=" + merchantIdentity(that.merchantStore.mer_id);
             if (this.isGiftOrder) url += "&is_gift=" + this.isGiftOrder;
             uni.navigateTo({
               url,
@@ -1324,6 +1369,7 @@ export default {
       }
     },
     goGift() {
+      if (this.storeInfo.merchant_accepting_orders === false) return;
       this.isGiftOrder = 1;
       this.goBuy();
     },
@@ -1490,6 +1536,7 @@ export default {
     changeSwitch(e) {
       const productSelect = this.skuArr[e];
       if (!productSelect) return;
+      const previousUnique = this.attr.productSelect.unique;
 
       this.$set(this, "selectSku", productSelect);
 
@@ -1503,13 +1550,16 @@ export default {
       });
 
       // 批量更新productSelect属性
-      const selectProps = ["image", "price", "stock", "unique", "vipPrice"];
+      const selectProps = ["image", "stock", "unique", "vipPrice"];
       selectProps.forEach((prop) => {
         this.$set(this.attr.productSelect, prop, productSelect[prop]);
       });
 
       this.$set(this, "attrTxt", this.$t(`已选择`));
       this.$set(this, "attrValue", productSelect.suk);
+      if (previousUnique !== productSelect.unique) {
+        this.setRealPrice(this.storeInfo.id, productSelect.unique, productSelect);
+      }
     },
     bindSortId(data) {
       if (data.dataType.tabVal == 1) {

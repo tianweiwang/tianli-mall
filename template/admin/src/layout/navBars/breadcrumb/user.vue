@@ -38,11 +38,13 @@
     <div class="layout-navbars-breadcrumb-user-icon mr10" v-db-click @click="openMobelPage">
       <i title="商城页面" class="el-icon-mobile-phone"></i>
     </div>
-    <el-dropdown :show-timeout="70" @command="onDropdownCommand">
+    <el-dropdown class="layout-navbars-breadcrumb-user-dropdown" :show-timeout="70" @command="onDropdownCommand">
       <span class="layout-navbars-breadcrumb-user-link">
-        <img :src="getUserInfos.head_pic" class="layout-navbars-breadcrumb-user-link-photo mr5" />
-        {{ getUserInfos.account === '' ? 'test' : getUserInfos.account }}
-        <i class="el-icon-arrow-down el-icon--right"></i>
+        <img :src="avatarSrc" class="layout-navbars-breadcrumb-user-link-photo mr5" alt="" @error="onAvatarError" />
+        <span class="layout-navbars-breadcrumb-user-link-name" :title="getUserInfos.account === '' ? 'test' : getUserInfos.account">
+          {{ getUserInfos.account === '' ? 'test' : getUserInfos.account }}
+        </span>
+        <i class="el-icon-arrow-down el-icon--right layout-navbars-breadcrumb-user-link-arrow"></i>
       </span>
       <el-dropdown-menu slot="dropdown">
         <el-dropdown-item command="user">{{ $t('message.user.dropdown6') }}</el-dropdown-item>
@@ -57,9 +59,10 @@
 </template>
 
 <script>
+import { clearPlatformAuth } from '@/utils/storage';
+import Setting from '@/setting';
 import screenfull from 'screenfull';
 import { AccountLogout } from '@/api/account';
-import { removeCookies } from '@/libs/util';
 import { Session, Local } from '@/utils/storage.js';
 import UserNews from '@/layout/navBars/breadcrumb/userNews.vue';
 import Search from '@/layout/navBars/breadcrumb/search.vue';
@@ -73,12 +76,24 @@ export default {
       disabledI18n: 'zh-cn',
       disabledSize: '',
       isDot: false,
+      avatarFailed: false,
     };
   },
   computed: {
     // 获取用户信息
     getUserInfos() {
-      return this.$store.state.userInfo.userInfo;
+      return this.$store.state.userInfo.userInfo || { account: '', head_pic: '' };
+    },
+    defaultAvatarSrc() {
+      const apiURL = new URL(Setting.apiBaseURL, window.location.href);
+      apiURL.pathname = apiURL.pathname.replace(/\/adminapi\/?$/, '/statics/system_images/admin_head_pic.png');
+      apiURL.search = '';
+      apiURL.hash = '';
+      return apiURL.href;
+    },
+    avatarSrc() {
+      const headPic = this.getUserInfos.head_pic;
+      return !this.avatarFailed && typeof headPic === 'string' && headPic.trim() ? headPic : this.defaultAvatarSrc;
     },
     // 设置弹性盒子布局 flex
     layoutUserFlexNum() {
@@ -89,6 +104,11 @@ export default {
       return num;
     },
   },
+  watch: {
+    'getUserInfos.head_pic'() {
+      this.avatarFailed = false;
+    },
+  },
   mounted() {
     if (Local.get('themeConfigPrev')) {
       this.initI18n();
@@ -96,6 +116,9 @@ export default {
     }
   },
   methods: {
+    onAvatarError(event) {
+      if (event.target.src !== this.defaultAvatarSrc) this.avatarFailed = true;
+    },
     closePopover() {
       this.$refs.searchPopover.doClose();
     },
@@ -213,12 +236,9 @@ export default {
                   .then((res) => {
                     done();
                     this.$message.success('您已成功退出');
-                    this.$store.commit('clearAll');
+                    clearPlatformAuth();
                     // localStorage.clear();
                     // sessionStorage.clear();
-                    removeCookies('token');
-                    removeCookies('expires_time');
-                    removeCookies('uuid');
                     // this.$router.replace({ path: `${settings.routePre}/login` });
                   })
                   .finally(() => {
@@ -254,30 +274,54 @@ export default {
 <style scoped lang="scss">
 .layout-navbars-breadcrumb-user {
   display: flex;
+  min-width: 0;
+  height: 50px;
+  max-height: 100%;
   align-items: center;
   justify-content: flex-end;
+  > * {
+    flex-shrink: 0;
+    height: 100%;
+  }
+  > .layout-navbars-breadcrumb-user-dropdown {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
   .el-icon-bell {
     color: var(--prev-bg-topBarColor);
   }
   &-link {
+    width: 100%;
+    min-width: 0;
     height: 100%;
     display: flex;
     align-items: center;
     white-space: nowrap;
     &-photo {
+      flex-shrink: 0;
       width: 30px;
       height: 30px;
       border-radius: 100%;
+    }
+    &-name {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    &-arrow {
+      flex-shrink: 0;
     }
   }
   &-icon {
     padding: 0 10px;
     cursor: pointer;
     color: var(--prev-bg-topBarColor);
-    height: 50px;
-    line-height: 50px;
+    height: 100%;
+    line-height: 1;
     display: flex;
     align-items: center;
+    justify-content: center;
     font-size: 15px;
     &:hover {
       background: var(--prev-color-hover);

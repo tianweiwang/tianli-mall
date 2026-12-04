@@ -71,9 +71,9 @@ class Order extends AuthController
             unset($where['status']);
             $where['is_cancel'] = 0;
             $refundServices = app()->make(StoreOrderRefundServices::class);
-            $data = $refundServices->refundList($where)['list'];
+            $data = $refundServices->refundList($where,'',0,true)['list'];
         } else {
-            $data = $this->services->getOrderApiList($where);
+            $data = $this->services->getOrderApiList($where,['*'],[],'',0,true);
         }
         return app('json')->success($data);
     }
@@ -216,6 +216,12 @@ class Order extends AuthController
         if (!strlen(trim($orderId))) return app('json')->fail('参数错误');
         $orderInfo = $this->services->getOne(['order_id' => $orderId]);
         if (!$orderInfo) return app('json')->fail('数据不存在');
+        \app\services\marketplace\order\MarketplaceTradePolicy::assertLegacyOrder($orderInfo->getData());
+        if ($orderInfo['pid'] > 0) {
+            $actualParent = $this->services->get($orderInfo['pid'], ['*']);
+            if (!$actualParent) return app('json')->fail('数据不存在');
+            \app\services\marketplace\order\MarketplaceTradePolicy::assertLegacyOrder($actualParent->getData());
+        }
         //仅退款类型
         if ($orderInfo['refund_type'] != 1) {
             return app('json')->fail('请去后台售后订单列表处理');
@@ -270,6 +276,7 @@ class Order extends AuthController
         if (!$id || !($orderInfo = $this->services->get($id))) {
             return app('json')->fail('订单不存在');
         }
+        \app\services\marketplace\order\MarketplaceTradePolicy::assertLegacyOrder($orderInfo->getData());
         /** @var UserServices $services */
         $services = app()->make(UserServices::class);
         $userInfo = $services->get($orderInfo['uid']);

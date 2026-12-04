@@ -45,14 +45,15 @@
 						</countDown> -->
 						<view>订单号：{{ item.order_id }}</view>
 					</view>
-					<view class="state" :class="(item.refund_status==0 && where.status != 0 && item.refund.length)?'on':''">
+					<view v-if="item.schema === 2" class="state">{{ savedFulfillmentState(item) }}</view>
+					<view v-else class="state" :class="(item.refund_status==0 && where.status != 0 && item.refund.length)?'on':''">
 						{{item.refund_status==1?'退款中':item.refund_status==2?'已退款':item.refund_status==3?'拒绝退款':item.status_name.status_name}}
 						<text v-if="item.refund_status==0 && where.status != 0 && item.refund.length">{{item.is_all_refund?'，退款中':'，部分退款中'}}</text>
 					</view>
 				</view>
 				<view class="pos-order-goods">
 					<view class="goods acea-row" @click="toDetail(item)">
-						<scroll-view class="picTxt scroll-view" scroll-x="true" v-if="item.cart_id.length > 1">
+						<scroll-view class="picTxt scroll-view" scroll-x="true" v-if="isSavedMarketplaceV1(item) ? item._info.length > 1 : item.cart_id.length > 1">
 							<view class="pictrue" v-for="(val, key) in item._info" :key="key">
 								<image :src="val.cart_info.productInfo.attrInfo?val.cart_info.productInfo.attrInfo.image:val.cart_info.productInfo.image" />
 							</view>
@@ -75,12 +76,19 @@
 						</view>
 						<view class="money">
 							<!-- <view class="x-money">￥{{ item.pay_price }}</view> -->
-							<BaseMoney :money="item.pay_price" symbolSize="20" integerSize="32" decimalSize="20"></BaseMoney>
+							<text v-if="isSavedMarketplaceV1(item)" class="saved-list-money">￥{{item.pay_price}}</text>
+							<BaseMoney v-else :money="item.pay_price" symbolSize="20" integerSize="32" decimalSize="20"></BaseMoney>
 							<view class="num">共{{ item.total_num }}件</view>
 						</view>
 					</view>
 				</view>
-				<view class="operation acea-row row-between-wrapper">
+				<view v-if="isSavedMarketplaceV1(item)" class="operation acea-row row-between-wrapper">
+					<text v-if="item.fulfillment_summary" class="saved-list-note">已发 {{ item.fulfillment_summary.shipped }} / 已收 {{ item.fulfillment_summary.received }} 件 · {{ item.fulfillment_summary.child_count }} 个包裹</text>
+					<text v-else class="saved-list-note">履约资料暂不可用</text>
+						<text v-if="item.schema === 2" class="saved-list-note">未发取消 {{ item.fulfillment_summary.cancelled_unshipped }} 件 · 已退件 {{ item.fulfillment_summary.returned_accepted }} 件 · 暂停发货 {{ item.aftersale.pending_cancel_quantity }} 件 · 待处理退件 {{ item.aftersale.pending_return_quantity }} 件</text>
+					<button class="bnt saved-list-details" @tap="toDetail(item)">查看详情</button>
+				</view>
+				<view v-else class="operation acea-row row-between-wrapper">
 					<view class="more">
 					</view>
 					<view class="acea-row row-middle">
@@ -106,12 +114,13 @@
 				</view>
 				</view>
 			</view>
-			<view v-else class="px-20 mt-20 empty-wrapper">
+			<view v-else-if="!loading && !listError" class="px-20 mt-20 empty-wrapper">
 				<emptyPage title="暂无订单～" src="/statics/images/noOrder.gif"></emptyPage>
 			</view>
 		</scroll-view>
+		<view v-if="listError" class="saved-list-error" role="alert"><text>{{ listError }}</text><button class="saved-list-retry" :disabled="loading" @tap="getIndex">重新加载</button></view>
 		<Loading :loaded="loaded" :loading="loading"></Loading>
-		<PriceChange :change="change" :orderInfo="orderInfo" :isRefund="isRefund" v-on:statusChange="statusChange($event)" v-on:closechange="changeclose($event)" v-on:savePrice="savePrice"
+		<PriceChange v-if="!isSavedMarketplaceV1(orderInfo)" :change="change" :orderInfo="orderInfo" :isRefund="isRefund" v-on:statusChange="statusChange($event)" v-on:closechange="changeclose($event)" v-on:savePrice="savePrice"
 			:status="status"></PriceChange>
 		<view class="mask" v-if="filterShow" @click="filterShow = false"></view>
 		<view class="filter-popup" :class="{ on: filterShow }">
@@ -136,8 +145,8 @@
 				</view>
 			</view>
 		</view>
-		<view v-if="confirmShow" class="mask"></view>
-		<view v-if="confirmShow" class="confirm-popup">
+		<view v-if="confirmShow && !isSavedMarketplaceV1(confirmOrder)" class="mask"></view>
+		<view v-if="confirmShow && !isSavedMarketplaceV1(confirmOrder)" class="confirm-popup">
 			<view class="title">确认付款</view>
 			<view class="info">确认该订单用户已付款</view>
 			<view class="acea-row btn-box">
@@ -165,6 +174,7 @@
 	// import {
 	// 	erpConfig
 	// } from "@/api/esp.js";
+	import { readOrderFulfillment, rootOrderStatusText } from '@/utils/marketplace-fulfillment.js';
 	import Loading from '@/components/Loading/index'
 	import PriceChange from '../components/PriceChange/index.vue'
 	import footerPage from '../components/footerPage/index.vue'
@@ -216,6 +226,8 @@
 				list: [],
 				loaded: false,
 				loading: false,
+				listError: '',
+				listRevision: 0,
 				orderInfo: {},
 				status: "",
 				state: -1,
@@ -268,6 +280,17 @@
 				confirmShow: false,
 			};
 		},
+		computed: {
+			marketplaceReadActor() { return String(this.$store.state.app.uid) + ':' + String(this.$store.state.app.identity); },
+			marketplaceLoggedIn() { return this.$store.getters.isLogin; }
+		},
+		watch: {
+			marketplaceReadActor() {
+				this.clearSavedOrderList();
+				if (this.marketplaceLoggedIn) this.getIndex();
+			},
+			marketplaceLoggedIn(value) { if (!value) this.clearSavedOrderList(); }
+		},
 		onLoad(option) {
 			let type = option.types;
 			this.where.status = type || '';
@@ -299,7 +322,24 @@
 			}).exec();
 		},
 		methods: {
+		savedFulfillmentState(item) { return rootOrderStatusText(item); },
+			clearSavedOrderList() {
+				this.listRevision++;
+				this.list = [];
+				this.where.page = 1;
+				this.loaded = false;
+				this.loading = false;
+				this.listError = '';
+				this.orderInfo = {};
+				this.confirmOrder = {};
+				this.confirmShow = false;
+				this.change = false;
+			},
+			isSavedMarketplaceV1(row) {
+				return !!row && (row.marketplace_trade_version === 1 || row.marketplace_trade_version === '1');
+			},
 			verify(item) {
+				if (this.isSavedMarketplaceV1(item)) return;
 				uni.showModal({
 					title: '操作提示',
 					content: '是否确认核销该订单？',
@@ -322,13 +362,11 @@
 					}
 				});
 			},
-			searchSubmit() {
-
-			},
 			statusChange(e) {
 				this.status = e;
 			},
 			goDelivery(item) {
+				if (this.isSavedMarketplaceV1(item)) return;
 				if (this.openErp) return
 				uni.navigateTo({
 					url: '/pages/admin/delivery/index?id=' + item.order_id + '&listId=' + item.id + '&totalNum=' + item.total_num + '&orderStatus=' + item._status + '&comeType=1&productType=' +
@@ -346,31 +384,32 @@
 			},
 			// 获取数据
 			getIndex: function() {
-				let that = this;
-				if (that.loading || that.loaded) return;
-				that.loading = true;
-				let obj = '';
-				if (this.where.status == -3) {
-					obj = adminRefundList(that.where);
-				} else {
-					obj = getAdminOrderList(that.where);
-				}
-				obj.then(
-					res => {
-						that.loading = false;
-						that.loaded = res.data.length < that.where.limit;
-						that.list.push.apply(that.list, res.data);
-						that.where.page = that.where.page + 1;
-					},
-					err => {
-						that.$util.Tips({
-							title: err
-						})
-					}
-				);
+				if (this.loading || this.loaded) return;
+				this.loading = true;
+				this.listError = '';
+				const revision = this.listRevision;
+				const actor = this.marketplaceReadActor;
+				const refund = this.where.status == -3;
+				const request = refund ? adminRefundList(this.where) : getAdminOrderList(this.where);
+				request.then(res => {
+					if (revision !== this.listRevision || actor !== this.marketplaceReadActor) return;
+					if (!this.marketplaceLoggedIn) { this.clearSavedOrderList(); return; }
+					if (!Array.isArray(res.data)) throw new Error('订单列表资料不可用');
+					if (!refund) res.data.forEach(row => { if (readOrderFulfillment(row).kind === 'child') throw new Error('订单列表资料不可用'); });
+					this.loaded = res.data.length < this.where.limit;
+					this.list = this.list.concat(res.data);
+					this.where.page++;
+					this.loading = false;
+				}).catch(err => {
+					if (revision !== this.listRevision || actor !== this.marketplaceReadActor) return;
+					this.loading = false;
+					this.listError = typeof err === 'string' ? err : (err && err.message || '订单读取失败，请重试');
+				});
 			},
 			// 初始化
 			init: function() {
+				this.listRevision++;
+				this.listError = '';
 				this.list = [];
 				this.where.page = 1;
 				this.loaded = false;
@@ -391,6 +430,7 @@
 			},
 			// 商品操作
 			modify: function(item, status, type) {
+				if (this.isSavedMarketplaceV1(item)) return;
 				if (this.openErp && status != 1) return
 				this.change = true;
 				this.status = status.toString();
@@ -403,6 +443,7 @@
 				this.change = msg;
 			},
 			objOrderRefund(data) {
+				if (this.isSavedMarketplaceV1(this.orderInfo)) return;
 				let that = this;
 				setOrderRefund(data).then(
 					res => {
@@ -421,6 +462,7 @@
 				);
 			},
 			async savePrice(opt) {
+				if (this.isSavedMarketplaceV1(this.orderInfo)) return;
 				let that = this,
 					data = {},
 					price = opt.price,
@@ -531,10 +573,11 @@
 			},
 			toDetail(item) {
 				uni.navigateTo({
-					url: `/pages/admin/orderDetail/index?id=${item.order_id}&types=${this.where.status}`
+					url: `/pages/admin/orderDetail/index?id=${this.isSavedMarketplaceV1(item) ? encodeURIComponent(item.order_id) : item.order_id}&types=${this.where.status}`
 				})
 			},
 			offlinePay: function() {
+				if (this.isSavedMarketplaceV1(this.confirmOrder)) return;
 				if (this.openErp) return
 				setOfflinePay({
 					order_id: this.confirmOrder.order_id
@@ -553,6 +596,7 @@
 				);
 			},
 			confirmPay(item) {
+				if (this.isSavedMarketplaceV1(item)) return;
 				this.confirmOrder = item;
 				this.confirmShow = true;
 			},
@@ -594,6 +638,16 @@
 </script>
 
 <style lang="scss" scoped>
+.saved-list-error { padding: 30rpx; background: #fff4f4; color: #9b3232; overflow-wrap: anywhere; }
+.saved-list-error > text { display: block; }
+.saved-list-retry { display: flex; align-items: center; justify-content: center; box-sizing: border-box; max-width: 100%; min-height: 44px; height: auto; margin: 16rpx 0 0; padding: 10px 16px; font-size: 28rpx; line-height: 1.4; text-align: center; white-space: normal; }
+	.saved-list-note { color: #666; font-size: 24rpx; line-height: 1.5; }
+	.saved-list-money { font-size: 32rpx; }
+	.pos-order-list .list .item .operation .saved-list-details {
+		box-sizing: border-box; padding: 0; margin: 0 0 0 16rpx; flex-shrink: 0;
+		display: flex; align-items: center; justify-content: center;
+	}
+	.saved-list-details::after { border: 0; }
 	.pos-order-list {
 		::v-deep.navbar {
 			.content {

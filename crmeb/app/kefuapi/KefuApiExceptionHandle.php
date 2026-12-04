@@ -19,7 +19,6 @@ use think\db\exception\DbException;
 use think\exception\Handle;
 use think\exception\ValidateException;
 use think\facade\Env;
-use think\facade\Log;
 use think\Response;
 use Throwable;
 
@@ -44,27 +43,21 @@ class KefuApiExceptionHandle extends Handle
      */
     public function report(Throwable $exception): void
     {
+        $denied = ($exception instanceof \crmeb\exceptions\AuthException
+                && in_array($exception->getCode(), [401, 403], true))
+            || ($exception instanceof \think\exception\HttpException
+                && in_array($exception->getStatusCode(), [401, 403], true));
+        if ($denied) {
+            \crmeb\services\RuntimeLog::exception($this->app, $exception);
+            return;
+        }
+        if (\app\services\marketplace\assets\PlatformChatAssetServices::isPrivateHttpRequest($this->app->request)
+            || \crmeb\services\workerman\chat\GuestChatSession::isIssuerRequest($this->app->request)) {
+            \crmeb\services\RuntimeLog::exception($this->app, $exception);
+            return;
+        }
         if (!$this->isIgnoreReport($exception)) {
-            $data = [
-                'file' => $exception->getFile(),
-                'line' => $exception->getLine(),
-                'message' => $this->getMessage($exception),
-                'code' => $this->getCode($exception),
-            ];
-
-            //日志内容
-            $log = [
-                request()->kefuId(),                                                                  //客服ID
-                request()->ip(),                                                                      //客户ip
-                ceil(msectime() - (request()->time(true) * 1000)),                                    //耗时（毫秒）
-                request()->rule()->getMethod(),                                                       //请求类型
-                str_replace("/", "", request()->rootUrl()),                                           //应用
-                request()->baseUrl(),                                                                 //路由
-                json_encode(request()->param(), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),     //请求参数
-                json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),                  //报错数据
-
-            ];
-            Log::write(implode("|", $log), "error");
+            \crmeb\services\RuntimeLog::exception($this->app, $exception);
         }
     }
 
@@ -77,6 +70,17 @@ class KefuApiExceptionHandle extends Handle
      */
     public function render($request, Throwable $e): Response
     {
+        if (\app\services\marketplace\assets\PlatformChatAssetServices::isPrivateHttpRequest($request)) {
+            $status = $e instanceof AuthException && in_array($e->getCode(), [401, 403], true) ? $e->getCode() : 503;
+            $messages = [401 => '认证信息无效，请重新登录', 403 => '没有权限访问', 503 => '聊天图片服务暂不可用'];
+            return Response::create(['status' => $status, 'msg' => $messages[$status], 'data' => []], 'json', $status)
+                ->allowCache(false)->header(['Cache-Control' => 'private, no-store, max-age=0', 'X-Content-Type-Options' => 'nosniff']);
+        }
+        if (\crmeb\services\workerman\chat\GuestChatSession::isIssuerRequest($request)) {
+            $status = $e instanceof AuthException && in_array($e->getCode(), [401, 403], true) ? $e->getCode() : 503;
+            $messages = [401 => '认证信息无效，请重新登录', 403 => '没有权限访问', 503 => '聊天服务暂不可用'];
+            return Response::create(['status' => $status, 'msg' => $messages[$status], 'data' => []], 'json', $status);
+        }
         $massageData = Env::get('app_debug', false) ? [
             'message' => $e->getMessage(),
             'file' => $e->getFile(),

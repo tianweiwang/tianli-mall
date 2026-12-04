@@ -29,17 +29,14 @@ class PublicController
      */
     public function download(Request $request, string $key = '')
     {
-        if ($key == '') {
-            $key = $request->getMore([
-                ['key', ''],
-            ], true);
+        if ($key === '') {
+            $key = $request->get('key', '', null);
         }
-        if (!$key) {
+        if (!is_string($key) || $key === '') {
             return Response::create()->code(500);
         }
-        $fileName = CacheService::get($key);
-        if (is_array($fileName) && isset($fileName['path']) && isset($fileName['fileName']) && $fileName['path'] && $fileName['fileName'] && file_exists($fileName['path'])) {
-            CacheService::delete($key);
+        $fileName = CacheService::consumeDownload($key);
+        if ($fileName !== null) {
             return download($fileName['path'], $fileName['fileName']);
         }
         return Response::create()->code(500);
@@ -71,12 +68,26 @@ class PublicController
             ['uploadToken', ''],
             ['pid', 0]
         ], true);
-        $service = app()->make(SystemAttachmentServices::class);
-        if (CacheService::get('scan_upload') != $uploadToken) {
+        $cachedToken = CacheService::get('scan_upload');
+        if (!is_string($cachedToken) || $cachedToken === ''
+            || !is_string($uploadToken) || $uploadToken === ''
+            || !hash_equals($cachedToken, $uploadToken)) {
             return app('json')->fail('配置已更改或token已失效');
         }
+        $service = app()->make(SystemAttachmentServices::class);
         $service->upload((int)$pid, $file, $upload_type, $type, '', $uploadToken);
         return app('json')->success('上传成功');
+    }
+
+    /** Capability-only private staging; never creates an admin identity or commercial attachment. */
+    public function productScanUpload(Request $request)
+    {
+        try {
+            $data = app()->make(\app\services\marketplace\product\ProductMediaScanServices::class)->stage($request, $request->post(false));
+            return app('json')->success('已暂存，请在电脑端认领', $data);
+        } catch (\app\services\marketplace\attachment\MerchantAttachmentOperationException $error) {
+            return Response::create(['status'=>503,'msg'=>'暂存尚未确认，请保留本次结果','data'=>['state'=>'unknown','receipt'=>$error->receipt]], 'json', 503);
+        }
     }
 
     public function import(Request $request)

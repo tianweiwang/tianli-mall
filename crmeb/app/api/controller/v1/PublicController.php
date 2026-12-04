@@ -32,7 +32,7 @@ use app\services\product\product\StoreProductServices;
 use app\services\shipping\ExpressServices;
 use app\services\shipping\SystemCityServices;
 use app\services\system\AppVersionServices;
-use app\services\system\attachment\SystemAttachmentServices;
+use app\services\marketplace\assets\CustomerAssetServices;
 use app\services\system\config\SystemConfigServices;
 use app\services\system\config\SystemStorageServices;
 use app\services\system\lang\LangCodeServices;
@@ -48,7 +48,6 @@ use app\services\wechat\RoutineSchemeServices;
 use app\services\wechat\WechatUserServices;
 use app\Request;
 use crmeb\services\CacheService;
-use app\services\other\UploadService;
 use crmeb\services\pay\Pay;
 use crmeb\services\workerman\ChannelService;
 
@@ -242,32 +241,16 @@ class PublicController
     /**
      * 图片上传
      * @param Request $request
-     * @param SystemAttachmentServices $services
+     * @param CustomerAssetServices $services
      * @return mixed
      */
-    public function upload_image(Request $request, SystemAttachmentServices $services)
+    public function upload_image(Request $request, CustomerAssetServices $services)
     {
-        $data = $request->postMore([
-            ['filename', 'file'],
-        ]);
-        if (!$data['filename']) return app('json')->fail('参数错误');
-        if (CacheService::has('start_uploads_' . $request->uid()) && CacheService::get('start_uploads_' . $request->uid()) >= 100) return app('json')->fail('非法操作');
-        $upload = UploadService::init();
-        $info = $upload->to('store/comment')->validate()->move($data['filename']);
-        if ($info === false) {
-            return app('json')->fail($upload->getError());
+        try {
+            return app('json')->success('图片上传成功', $services->uploadPublicCompat($request, (int)$request->uid()));
+        } catch (\app\services\marketplace\attachment\MerchantAttachmentOperationException $error) {
+            return \think\Response::create(['status'=>503,'msg'=>'图片操作未完成，请保留本次结果','data'=>$error->receipt], 'json', 503);
         }
-        $res = $upload->getUploadInfo();
-        $services->attachmentAdd($res['name'], $res['size'], $res['type'], $res['dir'], $res['thumb_path'], 1, (int)sys_config('upload_type', 1), $res['time'], 3);
-        if (CacheService::has('start_uploads_' . $request->uid()))
-            $start_uploads = (int)CacheService::get('start_uploads_' . $request->uid());
-        else
-            $start_uploads = 0;
-        $start_uploads++;
-        CacheService::set('start_uploads_' . $request->uid(), $start_uploads, 86400);
-        $res['dir'] = path_to_url($res['dir']);
-        if (strpos($res['dir'], 'http') === false) $res['dir'] = $request->domain() . $res['dir'];
-        return app('json')->success('图片上传成功', ['name' => $res['name'], 'url' => $res['dir']]);
     }
 
     /**
@@ -467,7 +450,7 @@ class PublicController
      */
     public function getDiy(DiyServices $services, $id = 0)
     {
-        return app('json')->success($services->getDiyInfo((int)$id));
+        return app('json')->success($services->getPublicDiy((int)$id,(int)request()->uid()));
     }
 
     /**
@@ -907,15 +890,16 @@ class PublicController
                 //是否分销员
                 $userIsPromoter = (bool)app()->make(UserServices::class)->checkUserPromoter($uid, $userInfo);
 
-                // 统计各状态订单数量，用于菜单角标显示
+                // 复用订单列表的商业订单统计，保持 legacy 与多商户订单口径一致。
+                $orderCounts = $orderServices->getOrderData((int)$uid);
                 $orderAuth = [];
-                $countWhere = ['is_del' => 0, 'is_system_del' => 0, 'uid' => $uid];
-                $orderAuth['/pages/goods/order_list/index'] = (int)$orderServices->count($countWhere + ['refund_status' => [0, 3], 'pid' => 0]);
-                $orderAuth['/pages/goods/order_list/index?status=0'] = (int)$orderServices->count($countWhere + ['status' => 0]);
-                $orderAuth['/pages/goods/order_list/index?status=1'] = (int)$orderServices->count($countWhere + ['status' => 1, 'pid' => 0]);
-                $orderAuth['/pages/goods/order_list/index?status=2'] = (int)$orderServices->count($countWhere + ['status' => 2, 'pid' => 0]);
-                $orderAuth['/pages/goods/order_list/index?status=3'] = (int)$orderServices->count($countWhere + ['status' => 3, 'pid' => 0]);
-                $orderAuth['/pages/goods/order_list/index?status=4'] = (int)$orderServices->count($countWhere + ['status' => 4, 'pid' => 0]);
+                $orderAuth['/pages/goods/order_list/index'] = (int)$orderCounts['order_count'];
+                $orderAuth['/pages/goods/order_list/index?status=9'] = (int)$orderCounts['order_count'];
+                $orderAuth['/pages/goods/order_list/index?status=0'] = (int)$orderCounts['unpaid_count'];
+                $orderAuth['/pages/goods/order_list/index?status=1'] = (int)$orderCounts['unshipped_count'];
+                $orderAuth['/pages/goods/order_list/index?status=2'] = (int)$orderCounts['received_count'];
+                $orderAuth['/pages/goods/order_list/index?status=3'] = (int)$orderCounts['evaluated_count'];
+                $orderAuth['/pages/goods/order_list/index?status=4'] = (int)$orderCounts['complete_count'];
                 $orderAuth['/pages/users/user_return_list/index'] = (int)$orderRefundServices->count(['uid' => $uid, 'is_cancel' => 0, 'is_del' => 0, 'refund_type' => [1, 2, 4, 5]]);
             }
 
@@ -967,6 +951,7 @@ class PublicController
             }
         }
 
+        if(in_array($type,['home','detail','user'],true))$themeInfo=app()->make(\app\services\marketplace\PublicCatalogServices::class)->hydrateConfiguration($themeInfo,(int)$request->uid());
         return app('json')->success($themeInfo);
     }
 
@@ -1088,7 +1073,7 @@ class PublicController
             ['sort', 0],
             ['limit', 10],
         ]);
-        $data = app()->make(StoreProductServices::class)->getThemeProduct($where);
+        $data = app()->make(StoreProductServices::class)->getPublicThemeProduct($where);
         return app('json')->success($data);
     }
 

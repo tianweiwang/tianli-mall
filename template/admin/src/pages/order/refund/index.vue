@@ -49,6 +49,7 @@
       </div>
     </el-card>
     <el-card :bordered="false" shadow="never" class="ivu-mt mt16">
+      <div v-if="legacyPlatformProblem">{{legacyPlatformProblem}}</div>
       <el-table
         :data="tbody"
         ref="table"
@@ -153,6 +154,15 @@
         <el-table-column label="退款信息" min-width="120">
           <template slot-scope="scope">
             <div v-html="scope.row.refund_reason" class="pt5"></div>
+            <div v-for="group in ['application','shipping']" :key="'private-' + group">
+              <div v-if="legacyMaterialImagesFor(scope.row,group).length">{{group === 'application' ? '申请材料' : '寄回材料'}}</div>
+              <div v-for="image in legacyMaterialImagesFor(scope.row,group)" :key="image.key">
+                <el-image v-if="image.url" class="pictrue mr10" :src="image.url" :preview-src-list="[image.url]" @error="legacyMaterialImageFailed(image)"></el-image>
+                <span v-else>{{image.loading ? '正在读取原图' : image.error || '原图待读取'}}</span>
+                <el-button v-if="!image.loading && !image.url" type="text" @click="loadLegacyMaterialImage(image)">重新读取原图</el-button>
+              </div>
+            </div>
+            <div v-if="scope.row.refund_shipping_note">寄回备注：{{scope.row.refund_shipping_note}}</div>
             <div class="pictrue-box" v-if="scope.row.refund_img.length">
               <div v-viewer v-for="(item, index) in scope.row.refund_img || []" :key="index">
                 <img class="pictrue mr10" v-lazy="item" :src="item" />
@@ -162,7 +172,12 @@
         </el-table-column>
         <el-table-column fixed="right" label="操作" width="80">
           <template slot-scope="scope">
-            <el-dropdown size="small" @command="changeMenu(scope.row, $event)">
+            <div v-if="isSavedMarketplaceV1(scope.row)" class="saved-list-actions">
+              <span class="saved-list-note">仅供查看</span>
+              <el-button type="text" @click="changeMenu(scope.row, '2')">退款详情</el-button>
+              <el-button type="text" @click="changeMenu(scope.row, '3')">原单详情</el-button>
+            </div>
+            <el-dropdown v-else size="small" @command="changeMenu(scope.row, $event)">
               <span class="el-dropdown-link">更多<i class="el-icon-arrow-down el-icon--right"></i> </span>
               <el-dropdown-menu slot="dropdown">
                 <el-dropdown-item
@@ -223,6 +238,7 @@
 </template>
 
 <script>
+import {legacyRefundMaterialImages} from '@/api/legacy-refund-materials';
 import { mapState } from 'vuex';
 import {
   orderRefundList,
@@ -240,6 +256,7 @@ import detailsFrom from '../orderList/handle/orderDetails';
 import orderRemark from '../orderList/handle/orderRemark';
 import timeOptions from '@/libs/timeOptions';
 export default {
+  mixins: [legacyRefundMaterialImages],
   components: { editFrom, detailsFrom, orderRemark, userDetails },
   data() {
     return {
@@ -274,6 +291,9 @@ export default {
     };
   },
   computed: {
+    legacyRefundReader() { return 'list'; },
+    legacyRefundSources() { return this.tbody; },
+    legacyRefundActive() { return !this.loading; },
     ...mapState('order', ['orderChartType']),
     // ...mapState("admin/layout", ["isMobile"]),
     labelWidth() {
@@ -287,6 +307,9 @@ export default {
     this.getOrderList();
   },
   methods: {
+    isSavedMarketplaceV1(row) {
+      return !!row && (row.marketplace_trade_version === 1 || row.marketplace_trade_version === '1');
+    },
     onchangeCode(e) {
       this.animal = e;
       this.qrcodeShow();
@@ -304,6 +327,7 @@ export default {
     },
     // 操作
     changeMenu(row, name) {
+      if (this.isSavedMarketplaceV1(row) && !['2', '3'].includes(name)) return;
       this.orderId = row.id;
       switch (name) {
         case '1':
@@ -459,6 +483,7 @@ export default {
     },
     // 删除单条订单
     delOrder(row, data) {
+      if (this.isSavedMarketplaceV1(row)) return;
       if (row.is_del === 1) {
         this.$modalSure(data)
           .then((res) => {
@@ -529,6 +554,9 @@ export default {
 </script>
 
 <style lang="scss" scoped>
+.saved-list-note { color: #666; font-size: 12px; line-height: 1.5; }
+.saved-list-actions { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.saved-list-actions .el-button { box-sizing: border-box; max-width: 100%; margin: 0; }
 .code {
   position: relative;
 }

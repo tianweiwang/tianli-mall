@@ -1,0 +1,3252 @@
+{
+  "schema": 2,
+  "status": "SOURCE_ARCHIVE_RUNTIME_NOT_READY",
+  "source_archive_name": "ms4-worker-normal-source-preparation-r1",
+  "handoff_code_commit": "584532ba22b1824164aa11c06b163715be8c224c",
+  "last_executed_source_commit": "53e6d521b387b19a4cf370e0e381670b762d325e",
+  "current_repaired_source_commit": "76efa7807c6137bc430e314e2faa78691cf60431",
+  "originals_preserved_byte_for_byte": true,
+  "runtime_executed_by_archive_verifier": false,
+  "file_count": 360,
+  "total_bytes": 131641209,
+  "files": [
+    {
+      "path": "sources/customer-form-official-initialize-env-raw-source-r1/candidate/help/audit-regressions/isolated/lib/ms4-customer-http-normal.php",
+      "origin_relative_path": "customer-form-official-initialize-env-raw-source-r1/candidate/help/audit-regressions/isolated/lib/ms4-customer-http-normal.php",
+      "package": "customer-form-official-initialize-env-raw-source-r1",
+      "role": "php-source",
+      "bytes": 65119,
+      "sha256": "925314fc7050d8e1e0928aa056f680fed88662cf8f4b2ae2f87d070b9ae6de2d"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/DESIGN-TASKS.md",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/DESIGN-TASKS.md",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "source-documentation",
+      "bytes": 11368,
+      "sha256": "894310e7dde231d4626b690bf9d2c8f023f247dfa400f20da0c4e94a053b069a"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/author.py",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/author.py",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "python-source",
+      "bytes": 251,
+      "sha256": "12f74929da91751e207ac7c6a0f40e40d51d6003e3fbcf14e0a3d98c5657c13d"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/browser-v1/PINS.json",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/browser-v1/PINS.json",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "static-source-contract",
+      "bytes": 1222,
+      "sha256": "83b9267b2759b9bf8b120e734f2c4f595ce01f08743c96ed93ada98e403bda7d"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/browser-v1/ms4-ui-browser-close.mjs",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/browser-v1/ms4-ui-browser-close.mjs",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "browser-source",
+      "bytes": 23762,
+      "sha256": "f4a4378b920ff5069680d0ddbe738957cd653f85848fd835b87c1ba403828f00"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/browser-v1/ms4-ui-business-producer.mjs",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/browser-v1/ms4-ui-business-producer.mjs",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "browser-source",
+      "bytes": 85112,
+      "sha256": "9cdf6859139c723d22b33b8d7ed055b6b429b4dd9cbd504efbb099723f67adea"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/browser-v1/ms4-ui-dom-producer.mjs",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/browser-v1/ms4-ui-dom-producer.mjs",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "browser-source",
+      "bytes": 58407,
+      "sha256": "3660aef5db8dfd2a3a1a246d6b0a1d7cba1005d2e96b667e43cd07a05dc8c08b"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/browser-v1/ms4-ui-network-capture.mjs",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/browser-v1/ms4-ui-network-capture.mjs",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "browser-source",
+      "bytes": 22253,
+      "sha256": "915a0d55c3f29d3ac415c1e07010e6772d7eb77cd50da7a70884d25879c1c174"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/browser-v1/ms4-ui-private-caller.mjs",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/browser-v1/ms4-ui-private-caller.mjs",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "browser-source",
+      "bytes": 21351,
+      "sha256": "0fc9c608b667292fa43a161b5af81f0d09d0361ac855777ef175f19700a41288"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/browser-v1/ms4-ui-window-native-bridge.mjs",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/browser-v1/ms4-ui-window-native-bridge.mjs",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "browser-source",
+      "bytes": 93094,
+      "sha256": "177827b95a7aa7218cfbfc037e8fc029fe0acb8c1322e1e0100522c0691dcd62"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/browser-v1/reader/ms4-ui-private-reader.mjs",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/browser-v1/reader/ms4-ui-private-reader.mjs",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "browser-source",
+      "bytes": 14107,
+      "sha256": "940d2a03103b26eab8766a1c50b38928f02d2eece2be1bd19fd1a6fac449fd3f"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/browser-v1/ui-business-consumer-contract.json",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/browser-v1/ui-business-consumer-contract.json",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "static-source-contract",
+      "bytes": 379822,
+      "sha256": "f1e779f084c695b077a47de5705bd7413a597614984f9c6f9ca0fab9df0c3f33"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/candidate/DESIGN.md",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/candidate/DESIGN.md",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "source-documentation",
+      "bytes": 11368,
+      "sha256": "894310e7dde231d4626b690bf9d2c8f023f247dfa400f20da0c4e94a053b069a"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/candidate/README.md",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/candidate/README.md",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "source-documentation",
+      "bytes": 60188,
+      "sha256": "cfca3784a7c0aed7191943863717c21acefebd1333f5508b9fbca5e26e9e81b8"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/candidate/compose.yml",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/candidate/compose.yml",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "static-source-contract",
+      "bytes": 19121,
+      "sha256": "2ce6b212e2a09f947ff3ac0e5f78f3420dbfeaab8d8af56e7ffca128e9057cc5"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/candidate/interface-v1.json",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/candidate/interface-v1.json",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "static-source-contract",
+      "bytes": 118487,
+      "sha256": "d0780d80bcd1f317d7ef13706fa90c0dccbeafa75cfb5e19163e68d48728e9d3"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/candidate/ms4-host.py",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/candidate/ms4-host.py",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "python-source",
+      "bytes": 551411,
+      "sha256": "9c2090c7313076418ef348829de4b91ac1a2f42c9e377b2625429e119b31b266"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/candidate/ms4-initialize.php",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/candidate/ms4-initialize.php",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "php-source",
+      "bytes": 118698,
+      "sha256": "0d11d3764bbadb0e1fb603e1fd3e06518b3f5c6510ad3204379c8c0b5c0cb45e"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/candidate/ms4-order.png",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/candidate/ms4-order.png",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "synthetic-fixture",
+      "bytes": 234,
+      "sha256": "1cb2b0cfb8e075b494268977c5f6360309edbc4e0800cd5c58399d291c5185b8"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/candidate/ms4-ui-copy.php",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/candidate/ms4-ui-copy.php",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "php-source",
+      "bytes": 49037,
+      "sha256": "110e2b7e89aff72513238f4615fd220b2e0b3c6b4931ed37ebb58004ff959f54"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/candidate/ms4-ui-nginx.conf",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/candidate/ms4-ui-nginx.conf",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "static-source-contract",
+      "bytes": 4105,
+      "sha256": "033ae09499501ec9ef9a2ab87d5da53687491be06f20615781f2d5b01c4cbca5"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/candidate/ms4-ui-public-copy.php",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/candidate/ms4-ui-public-copy.php",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "php-source",
+      "bytes": 25847,
+      "sha256": "0f2a7944b25db42cbf935816b4b9366a599049a28ac77e32bab167b08fec47d0"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/candidate/normal-close-ms4-fulfillment.py",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/candidate/normal-close-ms4-fulfillment.py",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "python-source",
+      "bytes": 262645,
+      "sha256": "0a35ff07b38afc010e230e009a148fd65f7931daff0ec7e8ff09f6596cbb75e4"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/candidate/seed-source-inverse.json",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/candidate/seed-source-inverse.json",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "static-source-contract",
+      "bytes": 639,
+      "sha256": "c35433231ddcff315931e270d737a022a14818f8aac8c05ed67c3b155e88e14a"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/candidate/source-derivation.json",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/candidate/source-derivation.json",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "static-source-contract",
+      "bytes": 190569,
+      "sha256": "d6c67b4bbe2e4861d272e2b520e09108e8224f50cded4b56c9bf1df9e7a735e2"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/candidate/verify-zero-ms4-fulfillment.py",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/candidate/verify-zero-ms4-fulfillment.py",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "python-source",
+      "bytes": 649577,
+      "sha256": "67ecfb0244300d52b665651155734234b9f9cbe9f583c5b01dd86968c96a2580"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/rebind_current53e.py",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/rebind_current53e.py",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "python-source",
+      "bytes": 41079,
+      "sha256": "5fe456472b85064effcbe08de5e6c83596479ed094b724eac63063371e05989b"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/root-current-adapter.fragment.py",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/root-current-adapter.fragment.py",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "python-source",
+      "bytes": 23379,
+      "sha256": "b8cbc0f7255d91efb149c7e8a7d36df65a888b139a9e0ea86461b033c36e1239"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/root-source/root-ui-materialize-freeze.py",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/root-source/root-ui-materialize-freeze.py",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "materializer",
+      "bytes": 2533432,
+      "sha256": "d098483e1cbbe7351460689d3e973f9d864674e8d8a01bbb5d135e7beaac48e9"
+    },
+    {
+      "path": "sources/fresh-b-customer-form-external-source-r3/root-source/root-ui-start-to-ready.py",
+      "origin_relative_path": "fresh-b-customer-form-external-source-r3/root-source/root-ui-start-to-ready.py",
+      "package": "fresh-b-customer-form-external-source-r3",
+      "role": "orchestration",
+      "bytes": 53483,
+      "sha256": "a2f567c203c655dfed4a7dee1d8897b478fc0820c7bcd879a08a9fd289a813bc"
+    },
+    {
+      "path": "sources/full-a-eight-volume-consumer-source-closure-design-r1/candidate/help/audit-regressions/isolated/ms4-customer-http-normal.php",
+      "origin_relative_path": "full-a-eight-volume-consumer-source-closure-design-r1/candidate/help/audit-regressions/isolated/ms4-customer-http-normal.php",
+      "package": "full-a-eight-volume-consumer-source-closure-design-r1",
+      "role": "php-source",
+      "bytes": 115040,
+      "sha256": "ebabf552c2c79e12c7cc307804d6f9610495ce67c557b21dcf28f9c28c7dd14c"
+    },
+    {
+      "path": "sources/full-a-initializer-customer-form-mount-consumer-source-r1/candidate/help/audit-regressions/isolated/ms4-customer-http-normal.php",
+      "origin_relative_path": "full-a-initializer-customer-form-mount-consumer-source-r1/candidate/help/audit-regressions/isolated/ms4-customer-http-normal.php",
+      "package": "full-a-initializer-customer-form-mount-consumer-source-r1",
+      "role": "php-source",
+      "bytes": 115616,
+      "sha256": "84186f10092685ae1428f1c70533023109c2160bc672a311d89e5e97c26c8494"
+    },
+    {
+      "path": "sources/full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/DESIGN-TASKS.md",
+      "origin_relative_path": "full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/DESIGN-TASKS.md",
+      "package": "full-a-paid-fulfillment-contract-normal-next-source-r1",
+      "role": "source-documentation",
+      "bytes": 2701,
+      "sha256": "f6281e94c77874b733b863bb23c14dc690a4677ce1f4d992810afbbfeeff5071"
+    },
+    {
+      "path": "sources/full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/README.md",
+      "origin_relative_path": "full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/README.md",
+      "package": "full-a-paid-fulfillment-contract-normal-next-source-r1",
+      "role": "source-documentation",
+      "bytes": 89381,
+      "sha256": "b886791202529032c9f85a88f80af456f1e916ad2ad1031eb417685edcae6493"
+    },
+    {
+      "path": "sources/full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/compose.yml",
+      "origin_relative_path": "full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/compose.yml",
+      "package": "full-a-paid-fulfillment-contract-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 11860,
+      "sha256": "f6c4b4f50fbd34fda66afcf2d0819d38992a2fe467172fe587cefbeb2d39a198"
+    },
+    {
+      "path": "sources/full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/interface-v1.json",
+      "origin_relative_path": "full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/interface-v1.json",
+      "package": "full-a-paid-fulfillment-contract-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 98802,
+      "sha256": "e61968d321200534a4342717a3b71e6994ead8b6bd46372ba8b3c64061c8a6c8"
+    },
+    {
+      "path": "sources/full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/ms4-host.py",
+      "origin_relative_path": "full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/ms4-host.py",
+      "package": "full-a-paid-fulfillment-contract-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 345436,
+      "sha256": "599144d79f56465fa816dc819776e951e9cfa2f37636b557029daf3a68e2f78c"
+    },
+    {
+      "path": "sources/full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/ms4-initialize.php",
+      "origin_relative_path": "full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/ms4-initialize.php",
+      "package": "full-a-paid-fulfillment-contract-normal-next-source-r1",
+      "role": "php-source",
+      "bytes": 78955,
+      "sha256": "44ccb57b43caaa0fe0a080334a2375eeddf5d91f08f15befb25d3e34ed46f8d3"
+    },
+    {
+      "path": "sources/full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/normal-close-ms4-fulfillment.py",
+      "origin_relative_path": "full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/normal-close-ms4-fulfillment.py",
+      "package": "full-a-paid-fulfillment-contract-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 47220,
+      "sha256": "b2a82d1f3cecfcce0c843d55d102dd4344811eb7eeaab974affce9596da0f491"
+    },
+    {
+      "path": "sources/full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/seed-source-inverse.json",
+      "origin_relative_path": "full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/seed-source-inverse.json",
+      "package": "full-a-paid-fulfillment-contract-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 639,
+      "sha256": "c35433231ddcff315931e270d737a022a14818f8aac8c05ed67c3b155e88e14a"
+    },
+    {
+      "path": "sources/full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/source-derivation.json",
+      "origin_relative_path": "full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/source-derivation.json",
+      "package": "full-a-paid-fulfillment-contract-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 590847,
+      "sha256": "1adbd3da12a7de11664f60c88c375cbaa27adea2b3359bb5664822eb60db8892"
+    },
+    {
+      "path": "sources/full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/verify-zero-ms4-fulfillment.py",
+      "origin_relative_path": "full-a-paid-fulfillment-contract-normal-next-source-r1/profile-source/candidate/verify-zero-ms4-fulfillment.py",
+      "package": "full-a-paid-fulfillment-contract-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 296097,
+      "sha256": "caac7d1bba8a8700684431a560a4395609cbce7dc1a7d51a84429c91604d0ad9"
+    },
+    {
+      "path": "sources/full-a-paid-fulfillment-contract-normal-next-source-r1/refresh_profile.py",
+      "origin_relative_path": "full-a-paid-fulfillment-contract-normal-next-source-r1/refresh_profile.py",
+      "package": "full-a-paid-fulfillment-contract-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 14856,
+      "sha256": "dbd4d3900ee2b791040d1c8e48d8035214efa4eb746e3db11b9f199775f45db5"
+    },
+    {
+      "path": "sources/full-a-paid-fulfillment-contract-normal-next-source-r1/source_reader.py",
+      "origin_relative_path": "full-a-paid-fulfillment-contract-normal-next-source-r1/source_reader.py",
+      "package": "full-a-paid-fulfillment-contract-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 4146,
+      "sha256": "9ca4c8f2644485473cdf87028525f6951dfac832e5dea2688d6b127af61ba102"
+    },
+    {
+      "path": "sources/full-a-paid-producer-failed-close-source-r1/NOTES.md",
+      "origin_relative_path": "full-a-paid-producer-failed-close-source-r1/NOTES.md",
+      "package": "full-a-paid-producer-failed-close-source-r1",
+      "role": "source-documentation",
+      "bytes": 2471,
+      "sha256": "e53fea621006b49ff3d4629af96ec364588faa88ea44724ecfc4b5ee741767c2"
+    },
+    {
+      "path": "sources/full-a-paid-producer-failed-close-source-r1/independent-zero.py",
+      "origin_relative_path": "full-a-paid-producer-failed-close-source-r1/independent-zero.py",
+      "package": "full-a-paid-producer-failed-close-source-r1",
+      "role": "python-source",
+      "bytes": 153310,
+      "sha256": "7cb330f769cd08879c535bfe130b4c871d873394cb0a74a16fa53b1c79e1c287"
+    },
+    {
+      "path": "sources/full-a-paid-producer-failed-close-source-r1/normal-close.py",
+      "origin_relative_path": "full-a-paid-producer-failed-close-source-r1/normal-close.py",
+      "package": "full-a-paid-producer-failed-close-source-r1",
+      "role": "python-source",
+      "bytes": 151065,
+      "sha256": "80ca1d41d56fb909cc295923d3665749fb222933b977ea8bb2ac8f0b4cfabdae"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/DESIGN.md",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/DESIGN.md",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "source-documentation",
+      "bytes": 2176,
+      "sha256": "980d1df8cacf45660bc7357747670f6f9ce5c5ded59a0a334222e6ea5d882e4b"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/PINS.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/PINS.json",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 45764,
+      "sha256": "ffb555dbb93c82731c8fe75bb7b5f3fd70ff44a93c67fe3d134110321959abb9"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/assemble.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/assemble.py",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 21512,
+      "sha256": "1a879a9e5efac05135c803e973b4c4504b55b1ab39eb7e11205397cc6c701d44"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/build_helper.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/build_helper.py",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 695,
+      "sha256": "56c5a652c6bff10c437c4a2ae2d06ed47d482e4f3bfb7b0b3983d7219244df5f"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/current-caller-composite-branch.py.fragment",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/current-caller-composite-branch.py.fragment",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 6075,
+      "sha256": "9c0a684ff70b13fc16042c7803a38b3615386da669743305c82960e10c5fea48"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/launcher/launch.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/launcher/launch.py",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "orchestration",
+      "bytes": 9518,
+      "sha256": "2da7591c3b83b6b35bd02e9713ad3950a2550dc39b27a150ed3ea0afebab7818"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/materializer/INVERSE.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/materializer/INVERSE.json",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 1046192,
+      "sha256": "c874bb6b09d3cde3d5f55ef9bfc73990b9c5f8c8261232f6d6cb7920519f02df"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/materializer/PLAN.md",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/materializer/PLAN.md",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "source-documentation",
+      "bytes": 11432,
+      "sha256": "76e331f2ff55059ef453ccaaab58bf4741f72e886d95b1fa0e12e64baa45270b"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/materializer/prepare.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/materializer/prepare.py",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "materializer",
+      "bytes": 898155,
+      "sha256": "2a84956e22cd5b5ec9d67143d8f23cbd4348c197d33ad770dc64a83357ca311b"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/paid-producer-retirement-branch.py.fragment",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/paid-producer-retirement-branch.py.fragment",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 11561,
+      "sha256": "ca017909ee401fdb0cc562bb206a09ecff9ec1f08fee0aad668d05820f393398"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/source_reader.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/source_reader.py",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 4081,
+      "sha256": "91278688bb7068d876715084cf3914ba1b15c6c34cb8bddba2389c12cc4d5c37"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/three-current-commit-branches.py.fragment",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/three-current-commit-branches.py.fragment",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 11376,
+      "sha256": "e506c52f77d86dc6d2e16714b811622cb138cf7e5ef57d6bc03cc619321153a8"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/validation/DESIGN-TASKS.md",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/validation/DESIGN-TASKS.md",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "source-documentation",
+      "bytes": 13031,
+      "sha256": "45d511fc7bca6a000985cfe5e4db2270cab2122d0b1a50c53a4dce126496fe77"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/validation/PINS.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/validation/PINS.json",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 356,
+      "sha256": "695f7db32d855303feee1609ddcaefb730d6e85e1263d553ccc27ff8febf82ad"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/validation/PROFILE-PINS.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/validation/PROFILE-PINS.json",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 1517,
+      "sha256": "8f0461c1934dcf6cfddfa07eb1952a261f216f549fb16a254a29670db66532bd"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/validation/PROFILE-PUBLICATION.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/validation/PROFILE-PUBLICATION.json",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 1220857,
+      "sha256": "9d2aa3ed13df870bd7d0020a261d6216dd91c14cfc94caf6b9eaa80649ee568a"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/validation/actual-profile/README.md",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/validation/actual-profile/README.md",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "source-documentation",
+      "bytes": 89381,
+      "sha256": "b886791202529032c9f85a88f80af456f1e916ad2ad1031eb417685edcae6493"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/validation/actual-profile/compose.yml",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/validation/actual-profile/compose.yml",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 11860,
+      "sha256": "f6c4b4f50fbd34fda66afcf2d0819d38992a2fe467172fe587cefbeb2d39a198"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/validation/actual-profile/interface-v1.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/validation/actual-profile/interface-v1.json",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 98802,
+      "sha256": "e61968d321200534a4342717a3b71e6994ead8b6bd46372ba8b3c64061c8a6c8"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/validation/actual-profile/ms4-host.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/validation/actual-profile/ms4-host.py",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 345436,
+      "sha256": "599144d79f56465fa816dc819776e951e9cfa2f37636b557029daf3a68e2f78c"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/validation/actual-profile/ms4-initialize.php",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/validation/actual-profile/ms4-initialize.php",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "php-source",
+      "bytes": 78955,
+      "sha256": "44ccb57b43caaa0fe0a080334a2375eeddf5d91f08f15befb25d3e34ed46f8d3"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/validation/actual-profile/normal-close-ms4-fulfillment.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/validation/actual-profile/normal-close-ms4-fulfillment.py",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 47220,
+      "sha256": "b2a82d1f3cecfcce0c843d55d102dd4344811eb7eeaab974affce9596da0f491"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/validation/actual-profile/seed-source-inverse.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/validation/actual-profile/seed-source-inverse.json",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 639,
+      "sha256": "c35433231ddcff315931e270d737a022a14818f8aac8c05ed67c3b155e88e14a"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/validation/actual-profile/source-derivation.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/validation/actual-profile/source-derivation.json",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 590847,
+      "sha256": "1adbd3da12a7de11664f60c88c375cbaa27adea2b3359bb5664822eb60db8892"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/validation/actual-profile/verify-zero-ms4-fulfillment.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/validation/actual-profile/verify-zero-ms4-fulfillment.py",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 296097,
+      "sha256": "caac7d1bba8a8700684431a560a4395609cbce7dc1a7d51a84429c91604d0ad9"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r1/validation/run.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r1/validation/run.py",
+      "package": "full-a-published-current-normal-next-source-r1",
+      "role": "orchestration",
+      "bytes": 913213,
+      "sha256": "14ca362ab288fdc1a7b76b44c6cf38de321de1ee0bffa5af9fae8e21410d3204"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/DESIGN.md",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/DESIGN.md",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "source-documentation",
+      "bytes": 2144,
+      "sha256": "ac00fb0df17ae550e27204736800dfd0a0ed641e2daedf690b18a2ac7e5c027f"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/PINS.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/PINS.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 460606,
+      "sha256": "18dc8e7366783771daedca66389f9746f041582bee92783c8d9a3b9d6dca484f"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/active-contract-repair-branch.py.fragment",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/active-contract-repair-branch.py.fragment",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "python-source",
+      "bytes": 5880,
+      "sha256": "e0ac6f11f94d9566808b8397b930b748df5ed4b8179e23723804cbb318b09de0"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/assemble.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/assemble.py",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "python-source",
+      "bytes": 15185,
+      "sha256": "888e19ac3021f84693739da1e9bd15742a930faf4d9ec7f64b949dd884bb8854"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/build_profile.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/build_profile.py",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "python-source",
+      "bytes": 7663,
+      "sha256": "739bc83e5f953dd78d5ca7a52554457a4f255533d4155c2ed00e23cc9421f4d0"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/launcher/launch.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/launcher/launch.py",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "orchestration",
+      "bytes": 9518,
+      "sha256": "b633edbfe5e2b874aa5e1eab2732b4944de77a5849fb5efd8e5edceb298f84a1"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/materializer/INVERSE.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/materializer/INVERSE.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 1047655,
+      "sha256": "fa80d8bbb2acd817331b16a462669fa85b0cf00b02536eac970fa9618c476b55"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/materializer/PLAN.md",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/materializer/PLAN.md",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "source-documentation",
+      "bytes": 11987,
+      "sha256": "d12465c4300d8779e842d1b425c2230353e4e3b5a34cb60ac9b1561f036ebae7"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/materializer/prepare.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/materializer/prepare.py",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "materializer",
+      "bytes": 907831,
+      "sha256": "4e3f65586caf711cab31145f2d8d4e79a30315abeac3ed5e322678f54b3b6c2c"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/predecessor-materialization-failure-branch.py.fragment",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/predecessor-materialization-failure-branch.py.fragment",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "python-source",
+      "bytes": 3222,
+      "sha256": "d770314790f294054353ab30502950a1463a4890d239847dba662da6762f74c1"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/FORWARD.patch",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/FORWARD.patch",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "source-transformation",
+      "bytes": 9672,
+      "sha256": "194746b819b9b186567da5565f560e5cf2758749ef960bc19e0a5e516bface61"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/MANIFEST.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/MANIFEST.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 3150,
+      "sha256": "2880544ee5790df6877ab45ca0fc0aafab06e3254d5a7f4f24f8d95dd49b23c0"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/PINS.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/PINS.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 1954,
+      "sha256": "4e34ce9f62401664a82d1d8543c080043fe3b57cf3337f13cd87fa9fcf7725fe"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/REVERSE.patch",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/REVERSE.patch",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "source-transformation",
+      "bytes": 9672,
+      "sha256": "9471acc769ac919450c99938ffe4e4dc57ec63865450741de85c58149670f366"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/before/README.md",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/before/README.md",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "source-documentation",
+      "bytes": 89381,
+      "sha256": "b886791202529032c9f85a88f80af456f1e916ad2ad1031eb417685edcae6493"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/before/compose.yml",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/before/compose.yml",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 11860,
+      "sha256": "f6c4b4f50fbd34fda66afcf2d0819d38992a2fe467172fe587cefbeb2d39a198"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/before/interface-v1.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/before/interface-v1.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 98802,
+      "sha256": "e61968d321200534a4342717a3b71e6994ead8b6bd46372ba8b3c64061c8a6c8"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/before/ms4-host.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/before/ms4-host.py",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "python-source",
+      "bytes": 345436,
+      "sha256": "599144d79f56465fa816dc819776e951e9cfa2f37636b557029daf3a68e2f78c"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/before/ms4-initialize.php",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/before/ms4-initialize.php",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "php-source",
+      "bytes": 78955,
+      "sha256": "44ccb57b43caaa0fe0a080334a2375eeddf5d91f08f15befb25d3e34ed46f8d3"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/before/normal-close-ms4-fulfillment.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/before/normal-close-ms4-fulfillment.py",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "python-source",
+      "bytes": 47220,
+      "sha256": "b2a82d1f3cecfcce0c843d55d102dd4344811eb7eeaab974affce9596da0f491"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/before/seed-source-inverse.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/before/seed-source-inverse.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 639,
+      "sha256": "c35433231ddcff315931e270d737a022a14818f8aac8c05ed67c3b155e88e14a"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/before/source-derivation.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/before/source-derivation.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 590847,
+      "sha256": "1adbd3da12a7de11664f60c88c375cbaa27adea2b3359bb5664822eb60db8892"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/before/verify-zero-ms4-fulfillment.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/before/verify-zero-ms4-fulfillment.py",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "python-source",
+      "bytes": 296097,
+      "sha256": "caac7d1bba8a8700684431a560a4395609cbce7dc1a7d51a84429c91604d0ad9"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/candidate/README.md",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/candidate/README.md",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "source-documentation",
+      "bytes": 89381,
+      "sha256": "b886791202529032c9f85a88f80af456f1e916ad2ad1031eb417685edcae6493"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/candidate/compose.yml",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/candidate/compose.yml",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 11860,
+      "sha256": "f6c4b4f50fbd34fda66afcf2d0819d38992a2fe467172fe587cefbeb2d39a198"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/candidate/interface-v1.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/candidate/interface-v1.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 98802,
+      "sha256": "0748d251665d27f9dae25c3786e9015af70571e6624c3b535d3afa8b24eb1ed0"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/candidate/ms4-host.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/candidate/ms4-host.py",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "python-source",
+      "bytes": 345436,
+      "sha256": "376a996274890190212e67e14279fed2367502a34d6b9f74fa913317cff95dea"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/candidate/ms4-initialize.php",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/candidate/ms4-initialize.php",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "php-source",
+      "bytes": 78955,
+      "sha256": "7046b79ca32b4faec307efa40547f8435a93b7fc8a0f3fac5214e44303d4a610"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/candidate/normal-close-ms4-fulfillment.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/candidate/normal-close-ms4-fulfillment.py",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "python-source",
+      "bytes": 47220,
+      "sha256": "bb15816116233a7971350127ba04162424bda2b9265490cf2458e8a50c242710"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/candidate/seed-source-inverse.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/candidate/seed-source-inverse.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 639,
+      "sha256": "c35433231ddcff315931e270d737a022a14818f8aac8c05ed67c3b155e88e14a"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/candidate/source-derivation.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/candidate/source-derivation.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 592188,
+      "sha256": "19a8e9ef817011f4e0de63f571c9e09dcf44168b8e1df1b0edb8ad6025ae008d"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/profile-source/candidate/verify-zero-ms4-fulfillment.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/profile-source/candidate/verify-zero-ms4-fulfillment.py",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "python-source",
+      "bytes": 296097,
+      "sha256": "0ef8b770f2b9289aa841ed500d5fd452277ca0315f958a776356f51fe1552e12"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/source_reader.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/source_reader.py",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "python-source",
+      "bytes": 4091,
+      "sha256": "2aa435bd6dab02d152478a386cc4381b63e243d4ea1d387bcc48d909e46d1cef"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/validation/DESIGN-TASKS.md",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/validation/DESIGN-TASKS.md",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "source-documentation",
+      "bytes": 13586,
+      "sha256": "16ec6f620f900abb1fe3fb930281a0d97f3dc04a89ad3cbdad66adb29d1ed158"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/validation/PINS.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/validation/PINS.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 356,
+      "sha256": "e8ab92e364a11b9cc1273dc6636e8150502da16dbab6ca557eb12580732c511f"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/validation/PROFILE-PINS.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/validation/PROFILE-PINS.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 1517,
+      "sha256": "5fe91fb1a652b02cdfa098b9adb78974068cce4782569a159605fab2f96dffe4"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/validation/PROFILE-PUBLICATION.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/validation/PROFILE-PUBLICATION.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 1221584,
+      "sha256": "ecf5f89bb4ae6bc6c34b5a3b2c6368447983c52ec16edfb544c58704efa02a20"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/validation/actual-profile/README.md",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/validation/actual-profile/README.md",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "source-documentation",
+      "bytes": 89381,
+      "sha256": "b886791202529032c9f85a88f80af456f1e916ad2ad1031eb417685edcae6493"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/validation/actual-profile/compose.yml",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/validation/actual-profile/compose.yml",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 11860,
+      "sha256": "f6c4b4f50fbd34fda66afcf2d0819d38992a2fe467172fe587cefbeb2d39a198"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/validation/actual-profile/interface-v1.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/validation/actual-profile/interface-v1.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 98802,
+      "sha256": "0748d251665d27f9dae25c3786e9015af70571e6624c3b535d3afa8b24eb1ed0"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/validation/actual-profile/ms4-host.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/validation/actual-profile/ms4-host.py",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "python-source",
+      "bytes": 345436,
+      "sha256": "376a996274890190212e67e14279fed2367502a34d6b9f74fa913317cff95dea"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/validation/actual-profile/ms4-initialize.php",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/validation/actual-profile/ms4-initialize.php",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "php-source",
+      "bytes": 78955,
+      "sha256": "7046b79ca32b4faec307efa40547f8435a93b7fc8a0f3fac5214e44303d4a610"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/validation/actual-profile/normal-close-ms4-fulfillment.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/validation/actual-profile/normal-close-ms4-fulfillment.py",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "python-source",
+      "bytes": 47220,
+      "sha256": "bb15816116233a7971350127ba04162424bda2b9265490cf2458e8a50c242710"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/validation/actual-profile/seed-source-inverse.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/validation/actual-profile/seed-source-inverse.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 639,
+      "sha256": "c35433231ddcff315931e270d737a022a14818f8aac8c05ed67c3b155e88e14a"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/validation/actual-profile/source-derivation.json",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/validation/actual-profile/source-derivation.json",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "static-source-contract",
+      "bytes": 592188,
+      "sha256": "19a8e9ef817011f4e0de63f571c9e09dcf44168b8e1df1b0edb8ad6025ae008d"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/validation/actual-profile/verify-zero-ms4-fulfillment.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/validation/actual-profile/verify-zero-ms4-fulfillment.py",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "python-source",
+      "bytes": 296097,
+      "sha256": "0ef8b770f2b9289aa841ed500d5fd452277ca0315f958a776356f51fe1552e12"
+    },
+    {
+      "path": "sources/full-a-published-current-normal-next-source-r2/validation/run.py",
+      "origin_relative_path": "full-a-published-current-normal-next-source-r2/validation/run.py",
+      "package": "full-a-published-current-normal-next-source-r2",
+      "role": "orchestration",
+      "bytes": 922889,
+      "sha256": "c563de0b8e4a46c21c7f312a19f852a2df9297471b084c50752189f73ca7676b"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/DESIGN.md",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/DESIGN.md",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "source-documentation",
+      "bytes": 1832,
+      "sha256": "235502c115f56edefa897c422e3cd06acea592b2ed8b32cd4dab25defbcaa08b"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/assemble.py",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/assemble.py",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 19633,
+      "sha256": "ae0f9132d9e34035864f1b61753dd45cf07bd2c8eb6cdb7940df41821c517be8"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/current-composite-source-branch.py.fragment",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/current-composite-source-branch.py.fragment",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 2779,
+      "sha256": "f8e76ba451294ea5239f769236bf05ba8b1051f6a5ccfb67017a916e2a72bdee"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/customer-prepare-retirement-branch.py.fragment",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/customer-prepare-retirement-branch.py.fragment",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 8066,
+      "sha256": "4186c876569385b2900b6cf633d80aa59340178db68d70b937dce11af66cc18e"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/eleventh-commit-branch.py.fragment",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/eleventh-commit-branch.py.fragment",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 4251,
+      "sha256": "d691472c5fb6f2342753a94354e901ec1c05a60d3069cdae8551722cf47fc421"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/launcher/launch.py",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/launcher/launch.py",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "orchestration",
+      "bytes": 8712,
+      "sha256": "65ff3369cb53a2630b7af8ed1813fea05d3e218926ea9314eccd5a91bcf039d2"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/materializer/INVERSE.json",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/materializer/INVERSE.json",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 959781,
+      "sha256": "da46c50ded24f1b79ede905d951b826165bc7a13c3762ed66d4ea167717e1e58"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/materializer/PLAN.md",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/materializer/PLAN.md",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "source-documentation",
+      "bytes": 10938,
+      "sha256": "c0de52da9e0e3f44cd31a39dcf13103f88e05967d3b532a772ba8cc91b61c902"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/materializer/prepare.py",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/materializer/prepare.py",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "materializer",
+      "bytes": 772241,
+      "sha256": "9db0f1e1be8e7e21ed5a59f70743115aa355bed71691aa85f822f11fcf091cd0"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/profile-source/candidate/README.md",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/profile-source/candidate/README.md",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "source-documentation",
+      "bytes": 89381,
+      "sha256": "b886791202529032c9f85a88f80af456f1e916ad2ad1031eb417685edcae6493"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/profile-source/candidate/compose.yml",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/profile-source/candidate/compose.yml",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 11860,
+      "sha256": "f6c4b4f50fbd34fda66afcf2d0819d38992a2fe467172fe587cefbeb2d39a198"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/profile-source/candidate/interface-v1.json",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/profile-source/candidate/interface-v1.json",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 93019,
+      "sha256": "79be2093db0cbcd57b9d3a8ea9d5054d47cd31f96aa6f024399dc86aa2a612fc"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/profile-source/candidate/ms4-host.py",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/profile-source/candidate/ms4-host.py",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 345436,
+      "sha256": "d4efc7fb2b09f7af00e9296dea0efefc75b61c61a27017fbd34d6cc37bc12f2e"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/profile-source/candidate/ms4-initialize.php",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/profile-source/candidate/ms4-initialize.php",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "php-source",
+      "bytes": 78955,
+      "sha256": "ed8f94164f4e91e8007348711326073d501a9e6582693b8515061e470097d473"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/profile-source/candidate/normal-close-ms4-fulfillment.py",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/profile-source/candidate/normal-close-ms4-fulfillment.py",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 47220,
+      "sha256": "b3ac048ef9bf6a0430f3cf7165e216c57beec36f4f734025b39711631c35d0b8"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/profile-source/candidate/seed-source-inverse.json",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/profile-source/candidate/seed-source-inverse.json",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 639,
+      "sha256": "c35433231ddcff315931e270d737a022a14818f8aac8c05ed67c3b155e88e14a"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/profile-source/candidate/source-derivation.json",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/profile-source/candidate/source-derivation.json",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 566707,
+      "sha256": "e1b9b842456c845ece543724a1bb83b449bf0984b8725a3bf97e4e42cca017a9"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/profile-source/candidate/verify-zero-ms4-fulfillment.py",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/profile-source/candidate/verify-zero-ms4-fulfillment.py",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 296097,
+      "sha256": "86773ff6d28f938819787ad90eec1897795b6d6f274dfa5ef090c2ea50099fdf"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/refresh_profile.py",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/refresh_profile.py",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 14872,
+      "sha256": "e53083de45ae7cc369bfd5cf0bfc57938582713bc91dfb6c7ea765a74cd867cf"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/source_reader.py",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/source_reader.py",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 4098,
+      "sha256": "8396931b948478cefdd5736c643a87d1dae9c5313cd4fffc33e7bef7354026d1"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/validation/DESIGN-TASKS.md",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/validation/DESIGN-TASKS.md",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "source-documentation",
+      "bytes": 12537,
+      "sha256": "99f98c3a05242783b045d35d325aa58cf0ef1bdaf3edac3dbd0188b6faa789af"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/validation/PINS.json",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/validation/PINS.json",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 356,
+      "sha256": "d919d2f144c0a06358301ccad9ccaaf4cfb2fba85fdfc547328788f184673f60"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/validation/PROFILE-PINS.json",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/validation/PROFILE-PINS.json",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 1517,
+      "sha256": "01a7834a9a4eb4f51b11fbc09755ea467edea0a081cd095fa196696412ac9fcc"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/validation/PROFILE-PUBLICATION.json",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/validation/PROFILE-PUBLICATION.json",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 1026947,
+      "sha256": "36be4b1f49dfa067a2938b3c2b666e599c179d8ee4a867acab52f7e0d7bf586a"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/validation/actual-profile/README.md",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/validation/actual-profile/README.md",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "source-documentation",
+      "bytes": 89381,
+      "sha256": "b886791202529032c9f85a88f80af456f1e916ad2ad1031eb417685edcae6493"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/validation/actual-profile/compose.yml",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/validation/actual-profile/compose.yml",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 11860,
+      "sha256": "f6c4b4f50fbd34fda66afcf2d0819d38992a2fe467172fe587cefbeb2d39a198"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/validation/actual-profile/interface-v1.json",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/validation/actual-profile/interface-v1.json",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 93019,
+      "sha256": "79be2093db0cbcd57b9d3a8ea9d5054d47cd31f96aa6f024399dc86aa2a612fc"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/validation/actual-profile/ms4-host.py",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/validation/actual-profile/ms4-host.py",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 345436,
+      "sha256": "d4efc7fb2b09f7af00e9296dea0efefc75b61c61a27017fbd34d6cc37bc12f2e"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/validation/actual-profile/ms4-initialize.php",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/validation/actual-profile/ms4-initialize.php",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "php-source",
+      "bytes": 78955,
+      "sha256": "ed8f94164f4e91e8007348711326073d501a9e6582693b8515061e470097d473"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/validation/actual-profile/normal-close-ms4-fulfillment.py",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/validation/actual-profile/normal-close-ms4-fulfillment.py",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 47220,
+      "sha256": "b3ac048ef9bf6a0430f3cf7165e216c57beec36f4f734025b39711631c35d0b8"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/validation/actual-profile/seed-source-inverse.json",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/validation/actual-profile/seed-source-inverse.json",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 639,
+      "sha256": "c35433231ddcff315931e270d737a022a14818f8aac8c05ed67c3b155e88e14a"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/validation/actual-profile/source-derivation.json",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/validation/actual-profile/source-derivation.json",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "static-source-contract",
+      "bytes": 566707,
+      "sha256": "e1b9b842456c845ece543724a1bb83b449bf0984b8725a3bf97e4e42cca017a9"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/validation/actual-profile/verify-zero-ms4-fulfillment.py",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/validation/actual-profile/verify-zero-ms4-fulfillment.py",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "python-source",
+      "bytes": 296097,
+      "sha256": "86773ff6d28f938819787ad90eec1897795b6d6f274dfa5ef090c2ea50099fdf"
+    },
+    {
+      "path": "sources/full-a-raw-env-normal-next-source-r1/validation/run.py",
+      "origin_relative_path": "full-a-raw-env-normal-next-source-r1/validation/run.py",
+      "package": "full-a-raw-env-normal-next-source-r1",
+      "role": "orchestration",
+      "bytes": 787290,
+      "sha256": "fecb7ae730de7dc203bbeec4d9009791bceaf546d3be0301d38bd516cdd034f2"
+    },
+    {
+      "path": "sources/legacy-current-reader-runtime-source-r2/SOURCE.json",
+      "origin_relative_path": "legacy-current-reader-runtime-source-r2/SOURCE.json",
+      "package": "legacy-current-reader-runtime-source-r2",
+      "role": "static-source-contract",
+      "bytes": 98656,
+      "sha256": "a70f52964582f688de027b6b6571e8fc72739aba0fd7301c0856e2aa88616f97"
+    },
+    {
+      "path": "sources/legacy-current-reader-runtime-source-r2/candidate/compose.yml",
+      "origin_relative_path": "legacy-current-reader-runtime-source-r2/candidate/compose.yml",
+      "package": "legacy-current-reader-runtime-source-r2",
+      "role": "static-source-contract",
+      "bytes": 5485,
+      "sha256": "bd8a58e2efbe9aa4673dc5ab975a868904f4c6ab629fb3adeb6b3e7e8181e634"
+    },
+    {
+      "path": "sources/legacy-current-reader-runtime-source-r2/candidate/ms4-host.py",
+      "origin_relative_path": "legacy-current-reader-runtime-source-r2/candidate/ms4-host.py",
+      "package": "legacy-current-reader-runtime-source-r2",
+      "role": "python-source",
+      "bytes": 148439,
+      "sha256": "8b4751a46fa81bbcc89711373641d375856c0ea772554e738fa78ff1fff2300d"
+    },
+    {
+      "path": "sources/legacy-current-reader-runtime-source-r2/candidate/ms4-initialize.php",
+      "origin_relative_path": "legacy-current-reader-runtime-source-r2/candidate/ms4-initialize.php",
+      "package": "legacy-current-reader-runtime-source-r2",
+      "role": "php-source",
+      "bytes": 62966,
+      "sha256": "9753365c2ff96690b82411d25aeecd0c28c1bf1d751aa1ec44ce272f8a610070"
+    },
+    {
+      "path": "sources/nonempty-history-current-reader-private-context-components-source-r2/PINS.json",
+      "origin_relative_path": "nonempty-history-current-reader-private-context-components-source-r2/PINS.json",
+      "package": "nonempty-history-current-reader-private-context-components-source-r2",
+      "role": "static-source-contract",
+      "bytes": 1758,
+      "sha256": "cb85966e54dbe4906a0cf00e8e48793931458a4e52d6bdce51f4475e2c8da196"
+    },
+    {
+      "path": "sources/nonempty-history-current-reader-private-context-components-source-r2/SOURCE-OVERLAY.json",
+      "origin_relative_path": "nonempty-history-current-reader-private-context-components-source-r2/SOURCE-OVERLAY.json",
+      "package": "nonempty-history-current-reader-private-context-components-source-r2",
+      "role": "static-source-contract",
+      "bytes": 8013,
+      "sha256": "503c0d3d4554a18dbbc114150172c1297cb59c359f1a366ca92a6743ffb172f1"
+    },
+    {
+      "path": "sources/nonempty-history-current-reader-private-context-components-source-r2/candidate/legacy-current-reader.php",
+      "origin_relative_path": "nonempty-history-current-reader-private-context-components-source-r2/candidate/legacy-current-reader.php",
+      "package": "nonempty-history-current-reader-private-context-components-source-r2",
+      "role": "php-source",
+      "bytes": 310962,
+      "sha256": "2b0dd14ff42adf9cc17776d4313f97fd7ad286ba11ccbfae849358610bb84c00"
+    },
+    {
+      "path": "sources/nonempty-history-host-handoff-components-source-r1/DESIGN-TASKS.md",
+      "origin_relative_path": "nonempty-history-host-handoff-components-source-r1/DESIGN-TASKS.md",
+      "package": "nonempty-history-host-handoff-components-source-r1",
+      "role": "source-documentation",
+      "bytes": 4566,
+      "sha256": "935ffd204b47293cff4665d9a0da6f49998617b06ddda4a104f44ec26f3c2a93"
+    },
+    {
+      "path": "sources/nonempty-history-host-handoff-components-source-r1/author.py",
+      "origin_relative_path": "nonempty-history-host-handoff-components-source-r1/author.py",
+      "package": "nonempty-history-host-handoff-components-source-r1",
+      "role": "python-source",
+      "bytes": 12015,
+      "sha256": "c95693b2f5cc92207e0128713abd53fa5d4650505db41a35d7deed2935de3a8d"
+    },
+    {
+      "path": "sources/nonempty-history-host-handoff-components-source-r1/candidate/ms4-host.py",
+      "origin_relative_path": "nonempty-history-host-handoff-components-source-r1/candidate/ms4-host.py",
+      "package": "nonempty-history-host-handoff-components-source-r1",
+      "role": "python-source",
+      "bytes": 112277,
+      "sha256": "ea1765feb55b01aabc81cffda84eddbe020824c62a157290d1a08a8dd4c22094"
+    },
+    {
+      "path": "sources/nonempty-history-host-handoff-components-source-r1/handoff.fragment.py",
+      "origin_relative_path": "nonempty-history-host-handoff-components-source-r1/handoff.fragment.py",
+      "package": "nonempty-history-host-handoff-components-source-r1",
+      "role": "python-source",
+      "bytes": 35425,
+      "sha256": "21cbc4d6c0b5b6ea607c2a6848be61dcfacf9ae46c057dc43c1a3374f651e8aa"
+    },
+    {
+      "path": "sources/nonempty-history-host-handoff-components-source-r3/PINS.json",
+      "origin_relative_path": "nonempty-history-host-handoff-components-source-r3/PINS.json",
+      "package": "nonempty-history-host-handoff-components-source-r3",
+      "role": "static-source-contract",
+      "bytes": 1901,
+      "sha256": "5c0e2ee2f7c5e4e5fb8cd23671e003bc4776f96a82e1f52d78daaf1a92ff9bdb"
+    },
+    {
+      "path": "sources/nonempty-history-host-handoff-components-source-r3/candidate/ms4-host.py",
+      "origin_relative_path": "nonempty-history-host-handoff-components-source-r3/candidate/ms4-host.py",
+      "package": "nonempty-history-host-handoff-components-source-r3",
+      "role": "python-source",
+      "bytes": 112398,
+      "sha256": "5b041cbb071353cf28186aad73d8fdeebd33b3919f467a3afb42569776af5066"
+    },
+    {
+      "path": "sources/nonempty-history-normal-close-components-source-r1/DESIGN-TASKS.md",
+      "origin_relative_path": "nonempty-history-normal-close-components-source-r1/DESIGN-TASKS.md",
+      "package": "nonempty-history-normal-close-components-source-r1",
+      "role": "source-documentation",
+      "bytes": 12214,
+      "sha256": "806fdcfc6e0ef937fe64d42b5cfeb9a70a53680b37824b6fcecfb8e1be62ad15"
+    },
+    {
+      "path": "sources/nonempty-history-normal-close-components-source-r1/PUBLIC-SEAL-CONTRACT.md",
+      "origin_relative_path": "nonempty-history-normal-close-components-source-r1/PUBLIC-SEAL-CONTRACT.md",
+      "package": "nonempty-history-normal-close-components-source-r1",
+      "role": "source-documentation",
+      "bytes": 5534,
+      "sha256": "a18e6d2fff28d727b8428332fda92e94c35dea3b0afd0725448a1b5158754e7e"
+    },
+    {
+      "path": "sources/nonempty-history-normal-close-components-source-r1/author.py",
+      "origin_relative_path": "nonempty-history-normal-close-components-source-r1/author.py",
+      "package": "nonempty-history-normal-close-components-source-r1",
+      "role": "python-source",
+      "bytes": 11739,
+      "sha256": "c9ec687056882479f432038abe20dd395c6559c0480539d02fc503b76a445889"
+    },
+    {
+      "path": "sources/nonempty-history-normal-close-components-source-r1/candidate/legacy-history-channel.php",
+      "origin_relative_path": "nonempty-history-normal-close-components-source-r1/candidate/legacy-history-channel.php",
+      "package": "nonempty-history-normal-close-components-source-r1",
+      "role": "php-source",
+      "bytes": 11296,
+      "sha256": "98f1b863f3a5538e1c9ba867e58206adafdceb57d40faad39ca92e4018957ffc"
+    },
+    {
+      "path": "sources/nonempty-history-normal-close-components-source-r1/candidate/legacy-history-producer.php",
+      "origin_relative_path": "nonempty-history-normal-close-components-source-r1/candidate/legacy-history-producer.php",
+      "package": "nonempty-history-normal-close-components-source-r1",
+      "role": "php-source",
+      "bytes": 1036514,
+      "sha256": "188536adb0deccaf0080b32fbbf75789a6c63ba6c7db4d7251f3f6407d7014a2"
+    },
+    {
+      "path": "sources/nonempty-history-normal-close-components-source-r1/channel-initialize.fragment.php",
+      "origin_relative_path": "nonempty-history-normal-close-components-source-r1/channel-initialize.fragment.php",
+      "package": "nonempty-history-normal-close-components-source-r1",
+      "role": "php-source",
+      "bytes": 772,
+      "sha256": "784c545fe807fdff7302f0bd61b7b557d792b947c449d45c6fe71a1c5ce7423f"
+    },
+    {
+      "path": "sources/nonempty-history-normal-close-components-source-r1/channel-stop-metadata.fragment.php",
+      "origin_relative_path": "nonempty-history-normal-close-components-source-r1/channel-stop-metadata.fragment.php",
+      "package": "nonempty-history-normal-close-components-source-r1",
+      "role": "php-source",
+      "bytes": 2866,
+      "sha256": "13212b5d2e21aaab62e55f6b259002bde58627e57936bb70ce91582eeadd4636"
+    },
+    {
+      "path": "sources/nonempty-history-normal-close-components-source-r1/close.fragment.php",
+      "origin_relative_path": "nonempty-history-normal-close-components-source-r1/close.fragment.php",
+      "package": "nonempty-history-normal-close-components-source-r1",
+      "role": "php-source",
+      "bytes": 15540,
+      "sha256": "bc144b789ab0844da7a5769a244e120f930004be8559dc7da39b155842dcaa77"
+    },
+    {
+      "path": "sources/nonempty-history-normal-close-components-source-r1/progress-model.fragment.php",
+      "origin_relative_path": "nonempty-history-normal-close-components-source-r1/progress-model.fragment.php",
+      "package": "nonempty-history-normal-close-components-source-r1",
+      "role": "php-source",
+      "bytes": 13232,
+      "sha256": "0772b974579d9708cc9866b74fec8935eebc81be94892dd2e6ed0401cc3975a2"
+    },
+    {
+      "path": "sources/nonempty-history-normal-close-components-source-r1/public-native-view.fragment.php",
+      "origin_relative_path": "nonempty-history-normal-close-components-source-r1/public-native-view.fragment.php",
+      "package": "nonempty-history-normal-close-components-source-r1",
+      "role": "php-source",
+      "bytes": 10711,
+      "sha256": "fcd46c6153a8794488bf1db4caca987c855a83adb8cd68650b1a89a293551e08"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r1/DESIGN-TASKS.md",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r1/DESIGN-TASKS.md",
+      "package": "nonempty-history-normal-parent-components-source-r1",
+      "role": "source-documentation",
+      "bytes": 5456,
+      "sha256": "38dd5e0f6b0aa35c073e1349d499fa9848070623747a46504d0ab5e4fc5cd20d"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r1/author.py",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r1/author.py",
+      "package": "nonempty-history-normal-parent-components-source-r1",
+      "role": "python-source",
+      "bytes": 10116,
+      "sha256": "30bc9954bc6f33401b5ddaf71881a420075946f0283ba47c99cf5b851b0fe758"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r1/candidate/legacy-history-producer.php",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r1/candidate/legacy-history-producer.php",
+      "package": "nonempty-history-normal-parent-components-source-r1",
+      "role": "php-source",
+      "bytes": 1051627,
+      "sha256": "606a49d80ccf211a14d4731c9cbd24077bea5a2a9a6b961c09cd1e86db30f9ab"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r1/parent.fragment.php",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r1/parent.fragment.php",
+      "package": "nonempty-history-normal-parent-components-source-r1",
+      "role": "php-source",
+      "bytes": 14911,
+      "sha256": "86b528a4000a0124f0609cefc4b2f3440d42ce46eb56c237d09c6733d9e4dd1f"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r2/CHECKS.json",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r2/CHECKS.json",
+      "package": "nonempty-history-normal-parent-components-source-r2",
+      "role": "static-source-contract",
+      "bytes": 843,
+      "sha256": "613f9ed18b21b53ac04bb7e633288f44f53953938ddebed9d3dae44aaacdd31f"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r2/DESIGN-TASKS.md",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r2/DESIGN-TASKS.md",
+      "package": "nonempty-history-normal-parent-components-source-r2",
+      "role": "source-documentation",
+      "bytes": 2955,
+      "sha256": "ff8a8f20bdb6d3377ec2a78f03c203c9bd2b8e350bfccf4fabf3fa2819cd3f97"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r2/MANIFEST.json",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r2/MANIFEST.json",
+      "package": "nonempty-history-normal-parent-components-source-r2",
+      "role": "static-source-contract",
+      "bytes": 2468,
+      "sha256": "d7935d945b03fb71191e1bf24f06dbd336fbdeee66a13aed202132ca410fde61"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r2/PINS.json",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r2/PINS.json",
+      "package": "nonempty-history-normal-parent-components-source-r2",
+      "role": "static-source-contract",
+      "bytes": 1681,
+      "sha256": "c822fb9206724d38455534bce4363f5be82e11274959d2d4282cee1dcbf3ff7d"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r2/SOURCE-INPUTS.json",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r2/SOURCE-INPUTS.json",
+      "package": "nonempty-history-normal-parent-components-source-r2",
+      "role": "static-source-contract",
+      "bytes": 21860,
+      "sha256": "9f336dc33610274193723bef441d45c6aae079c7b5463e0f1b3da887a9ee80d4"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r2/SOURCE-OVERLAY.json",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r2/SOURCE-OVERLAY.json",
+      "package": "nonempty-history-normal-parent-components-source-r2",
+      "role": "static-source-contract",
+      "bytes": 7108,
+      "sha256": "8857ffc46fbc6208b43a070aebad273aeabc0a837745014ce44fc93bc28f7e56"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r2/TRANSFORM.json",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r2/TRANSFORM.json",
+      "package": "nonempty-history-normal-parent-components-source-r2",
+      "role": "static-source-contract",
+      "bytes": 1098,
+      "sha256": "4bc3f2251bc125c299ec69dbd2d7227631962c93968569a205a7a55ba7cd84e6"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r2/author.py",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r2/author.py",
+      "package": "nonempty-history-normal-parent-components-source-r2",
+      "role": "python-source",
+      "bytes": 9508,
+      "sha256": "f935c4c89831df69a932870cfe8be9ee4bc150b800ad069259b871104a5134ec"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r2/before/legacy-history-producer.php",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r2/before/legacy-history-producer.php",
+      "package": "nonempty-history-normal-parent-components-source-r2",
+      "role": "php-source",
+      "bytes": 1051627,
+      "sha256": "606a49d80ccf211a14d4731c9cbd24077bea5a2a9a6b961c09cd1e86db30f9ab"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r2/candidate/legacy-history-producer.php",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r2/candidate/legacy-history-producer.php",
+      "package": "nonempty-history-normal-parent-components-source-r2",
+      "role": "php-source",
+      "bytes": 1052008,
+      "sha256": "6a01674bdabfdfb2ff40a7df915642889373f05ee948aeae204429f5e84be48a"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r2/diff/legacy-history-producer.php.diff",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r2/diff/legacy-history-producer.php.diff",
+      "package": "nonempty-history-normal-parent-components-source-r2",
+      "role": "source-transformation",
+      "bytes": 966,
+      "sha256": "f82c2eabac4e837e7a096435e76ecd9afaa854635241b0cfddd1c387b8583ec3"
+    },
+    {
+      "path": "sources/nonempty-history-normal-parent-components-source-r2/reverse/legacy-history-producer.php.diff",
+      "origin_relative_path": "nonempty-history-normal-parent-components-source-r2/reverse/legacy-history-producer.php.diff",
+      "package": "nonempty-history-normal-parent-components-source-r2",
+      "role": "source-transformation",
+      "bytes": 966,
+      "sha256": "528601d6a5858ec93936395c96ea45f77f332636dd8a897fa68ac34ce50e7a8b"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-components-source-r1/CALL-CLOSURE.json",
+      "origin_relative_path": "nonempty-history-normal-startup-components-source-r1/CALL-CLOSURE.json",
+      "package": "nonempty-history-normal-startup-components-source-r1",
+      "role": "static-source-contract",
+      "bytes": 2126,
+      "sha256": "08da2bdf532d36e8a3b163b05df09d09f77540b3a39b5e5de0f97881d5aea170"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-components-source-r1/CHECKS.json",
+      "origin_relative_path": "nonempty-history-normal-startup-components-source-r1/CHECKS.json",
+      "package": "nonempty-history-normal-startup-components-source-r1",
+      "role": "static-source-contract",
+      "bytes": 965,
+      "sha256": "52bdc5857ade91551d9ca4cb4dc6d168678ea5e16819f9a4ac0776b5e18e67d5"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-components-source-r1/DESIGN-TASKS.md",
+      "origin_relative_path": "nonempty-history-normal-startup-components-source-r1/DESIGN-TASKS.md",
+      "package": "nonempty-history-normal-startup-components-source-r1",
+      "role": "source-documentation",
+      "bytes": 7468,
+      "sha256": "06055b4dbe252159c5fbfe07d93cb1d3220ffb33f979c9ceeef22a3586c9f0fa"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-components-source-r1/MANIFEST.json",
+      "origin_relative_path": "nonempty-history-normal-startup-components-source-r1/MANIFEST.json",
+      "package": "nonempty-history-normal-startup-components-source-r1",
+      "role": "static-source-contract",
+      "bytes": 1914,
+      "sha256": "f165eaff0321b17824ab453602646703e1a6eb007e350f2b121d51a24e619fa9"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-components-source-r1/PINS.json",
+      "origin_relative_path": "nonempty-history-normal-startup-components-source-r1/PINS.json",
+      "package": "nonempty-history-normal-startup-components-source-r1",
+      "role": "static-source-contract",
+      "bytes": 1982,
+      "sha256": "4f11d4e5710c54ec8efe6eb1bb5f8a373c24b301979bc3c8d371ea887fc740cc"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-components-source-r1/SOURCE-INPUTS.json",
+      "origin_relative_path": "nonempty-history-normal-startup-components-source-r1/SOURCE-INPUTS.json",
+      "package": "nonempty-history-normal-startup-components-source-r1",
+      "role": "static-source-contract",
+      "bytes": 21822,
+      "sha256": "efe48f5f8228c2ad8acf261973f19b61d44ee67c93cbef23f24e3cc5d2967c9e"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-components-source-r1/SOURCE-OVERLAY.json",
+      "origin_relative_path": "nonempty-history-normal-startup-components-source-r1/SOURCE-OVERLAY.json",
+      "package": "nonempty-history-normal-startup-components-source-r1",
+      "role": "static-source-contract",
+      "bytes": 7130,
+      "sha256": "aa1c5d30b9da296bf7440f874f0c50b08f337c6cc69f734bb8072c55e7b60efa"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-components-source-r1/TRANSFORM.json",
+      "origin_relative_path": "nonempty-history-normal-startup-components-source-r1/TRANSFORM.json",
+      "package": "nonempty-history-normal-startup-components-source-r1",
+      "role": "static-source-contract",
+      "bytes": 2599,
+      "sha256": "02ba7f4e3dc9d427a37f8073e2014cb6fd828bf4c4741c56c2d6da2dca072f1a"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-components-source-r1/author.py",
+      "origin_relative_path": "nonempty-history-normal-startup-components-source-r1/author.py",
+      "package": "nonempty-history-normal-startup-components-source-r1",
+      "role": "python-source",
+      "bytes": 13118,
+      "sha256": "9692632461174a2729de34f31ceebc97ab0c43ce180723df2409b03d7bc6abb9"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-components-source-r1/before/legacy-history-producer.php",
+      "origin_relative_path": "nonempty-history-normal-startup-components-source-r1/before/legacy-history-producer.php",
+      "package": "nonempty-history-normal-startup-components-source-r1",
+      "role": "php-source",
+      "bytes": 1052008,
+      "sha256": "6a01674bdabfdfb2ff40a7df915642889373f05ee948aeae204429f5e84be48a"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-components-source-r1/candidate/legacy-history-producer.php",
+      "origin_relative_path": "nonempty-history-normal-startup-components-source-r1/candidate/legacy-history-producer.php",
+      "package": "nonempty-history-normal-startup-components-source-r1",
+      "role": "php-source",
+      "bytes": 1081876,
+      "sha256": "8e3156f29e1aedb87fbbce359da41025992f3ebe88a67299fba6487e540f20b1"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-components-source-r1/diff/legacy-history-producer.php.diff",
+      "origin_relative_path": "nonempty-history-normal-startup-components-source-r1/diff/legacy-history-producer.php.diff",
+      "package": "nonempty-history-normal-startup-components-source-r1",
+      "role": "source-transformation",
+      "bytes": 33518,
+      "sha256": "295982169d36edb0f49c4c7e64336c085a3d04857c741688988cbee408a890a9"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-components-source-r1/reverse/legacy-history-producer.php.diff",
+      "origin_relative_path": "nonempty-history-normal-startup-components-source-r1/reverse/legacy-history-producer.php.diff",
+      "package": "nonempty-history-normal-startup-components-source-r1",
+      "role": "source-transformation",
+      "bytes": 33518,
+      "sha256": "3bb6a57feac4a95f5bdc808d9b6dd7d7462d71347ffa2d61c3b0ba2ed20ea7a1"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-components-source-r1/startup.fragment.php",
+      "origin_relative_path": "nonempty-history-normal-startup-components-source-r1/startup.fragment.php",
+      "package": "nonempty-history-normal-startup-components-source-r1",
+      "role": "php-source",
+      "bytes": 29339,
+      "sha256": "5df76b21226d6dda4ab6ad9566da069fe25c55a2cfdbbf96b75fe727b6bc41bc"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-public-source-r1/PINS.json",
+      "origin_relative_path": "nonempty-history-normal-startup-public-source-r1/PINS.json",
+      "package": "nonempty-history-normal-startup-public-source-r1",
+      "role": "static-source-contract",
+      "bytes": 926,
+      "sha256": "3b703f70daf26a2dda3c064bb3ecc25f0df935b6cc45c6ab04b16b88f15be2ed"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-public-source-r1/SOURCE.json",
+      "origin_relative_path": "nonempty-history-normal-startup-public-source-r1/SOURCE.json",
+      "package": "nonempty-history-normal-startup-public-source-r1",
+      "role": "static-source-contract",
+      "bytes": 1431,
+      "sha256": "c0f52b42cf4915528307b736598eaa89db8513c8e0b4e1912a0b86fe574cf74b"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-public-source-r1/fetch_source.py",
+      "origin_relative_path": "nonempty-history-normal-startup-public-source-r1/fetch_source.py",
+      "package": "nonempty-history-normal-startup-public-source-r1",
+      "role": "python-source",
+      "bytes": 2754,
+      "sha256": "0e882365936964300ade2c92d2fc7dc7e2e66e37895048220e4308b962abe789"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-public-source-r1/upstream/LICENSE",
+      "origin_relative_path": "nonempty-history-normal-startup-public-source-r1/upstream/LICENSE",
+      "package": "nonempty-history-normal-startup-public-source-r1",
+      "role": "upstream-source-reference",
+      "bytes": 3204,
+      "sha256": "b42e4df5e50e6ecda1047d503d6d91d71032d09ed1027ba1ef29eed26f890c5a"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-public-source-r1/upstream/sapi/cli/php_cli_server.c",
+      "origin_relative_path": "nonempty-history-normal-startup-public-source-r1/upstream/sapi/cli/php_cli_server.c",
+      "package": "nonempty-history-normal-startup-public-source-r1",
+      "role": "upstream-source-reference",
+      "bytes": 85378,
+      "sha256": "6843266e3a7458e89c74c6d133ec21ae715da8c0708e718965db65fa560d4e63"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-public-source-r1/upstream/tag-object.json",
+      "origin_relative_path": "nonempty-history-normal-startup-public-source-r1/upstream/tag-object.json",
+      "package": "nonempty-history-normal-startup-public-source-r1",
+      "role": "static-source-contract",
+      "bytes": 2526,
+      "sha256": "d62e99fa960df81ea7dc4abc5e0ebb8ec61da20c2483d9059f950de20c8395a2"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-public-source-r1/upstream/tag-ref.json",
+      "origin_relative_path": "nonempty-history-normal-startup-public-source-r1/upstream/tag-ref.json",
+      "package": "nonempty-history-normal-startup-public-source-r1",
+      "role": "static-source-contract",
+      "bytes": 337,
+      "sha256": "72892992d131b5bf6ded4d4952bd095b6ffc06fb0cee2f738110098add8f0593"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-source-map-r1/DESIGN-MAP.md",
+      "origin_relative_path": "nonempty-history-normal-startup-source-map-r1/DESIGN-MAP.md",
+      "package": "nonempty-history-normal-startup-source-map-r1",
+      "role": "source-documentation",
+      "bytes": 11779,
+      "sha256": "e5b3004c12d5a8a8d8ad2bfcc2906d9ce83ff096554971c7559349d6c31085d1"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-source-map-r1/SOURCE-MAP.json",
+      "origin_relative_path": "nonempty-history-normal-startup-source-map-r1/SOURCE-MAP.json",
+      "package": "nonempty-history-normal-startup-source-map-r1",
+      "role": "static-source-contract",
+      "bytes": 25565,
+      "sha256": "fe067631668ec6cefe76b2467b910d128f1f30fef60ab7487b490cb6cb4bf695"
+    },
+    {
+      "path": "sources/nonempty-history-normal-startup-source-map-r1/capture.py",
+      "origin_relative_path": "nonempty-history-normal-startup-source-map-r1/capture.py",
+      "package": "nonempty-history-normal-startup-source-map-r1",
+      "role": "python-source",
+      "bytes": 8641,
+      "sha256": "4200bc4016853908391695eb5bb72e14e8116d4bcf361dc51489b0ffb58eef0a"
+    },
+    {
+      "path": "sources/nonempty-history-pre37-actors-components-source-r1/candidate/legacy-actors.php",
+      "origin_relative_path": "nonempty-history-pre37-actors-components-source-r1/candidate/legacy-actors.php",
+      "package": "nonempty-history-pre37-actors-components-source-r1",
+      "role": "php-source",
+      "bytes": 25618,
+      "sha256": "44235713b307c9913ea9fbf92a0c26908e145a90f6d5636f61ec156f1588fb40"
+    },
+    {
+      "path": "sources/nonempty-history-pre37-app-init-components-source-r1/candidate/legacy-app.php",
+      "origin_relative_path": "nonempty-history-pre37-app-init-components-source-r1/candidate/legacy-app.php",
+      "package": "nonempty-history-pre37-app-init-components-source-r1",
+      "role": "php-source",
+      "bytes": 52325,
+      "sha256": "36ee80b6e425aa5623f814bfb9efd8b8d0b2aede94a2762c03d4d696aab734c5"
+    },
+    {
+      "path": "sources/nonempty-history-pre37-fixed-preparation-components-source-r1/candidate/legacy-normal-config.php",
+      "origin_relative_path": "nonempty-history-pre37-fixed-preparation-components-source-r1/candidate/legacy-normal-config.php",
+      "package": "nonempty-history-pre37-fixed-preparation-components-source-r1",
+      "role": "php-source",
+      "bytes": 26655,
+      "sha256": "46529a71de605c3ddb475c5fcaac487cf96cd68745996752401e24aac997d04f"
+    },
+    {
+      "path": "sources/nonempty-history-private-prepare-components-source-r2/candidate/compose.yml",
+      "origin_relative_path": "nonempty-history-private-prepare-components-source-r2/candidate/compose.yml",
+      "package": "nonempty-history-private-prepare-components-source-r2",
+      "role": "static-source-contract",
+      "bytes": 4884,
+      "sha256": "63ecc33ea0b821cccc149dceff5de26ef54ad1fdcf2922b43fc55ad21f4e0ea9"
+    },
+    {
+      "path": "sources/nonempty-history-private-prepare-components-source-r2/candidate/ms4-initialize.php",
+      "origin_relative_path": "nonempty-history-private-prepare-components-source-r2/candidate/ms4-initialize.php",
+      "package": "nonempty-history-private-prepare-components-source-r2",
+      "role": "php-source",
+      "bytes": 63165,
+      "sha256": "95c0e205d3596e3701aeceb5dcce3cd046682a4843c924df2c12128bf17379a8"
+    },
+    {
+      "path": "sources/nonempty-history-upgrade-source-r2/README.md",
+      "origin_relative_path": "nonempty-history-upgrade-source-r2/README.md",
+      "package": "nonempty-history-upgrade-source-r2",
+      "role": "source-documentation",
+      "bytes": 5547,
+      "sha256": "295f78e8bef5a0af84a14324a6dab3afce3abaf9a53e5d3c47365f0d57ea9943"
+    },
+    {
+      "path": "sources/nonempty-history-upgrade-source-r2/compose.yml",
+      "origin_relative_path": "nonempty-history-upgrade-source-r2/compose.yml",
+      "package": "nonempty-history-upgrade-source-r2",
+      "role": "static-source-contract",
+      "bytes": 4837,
+      "sha256": "a822e2883c44471e8f75cc8ae57f8bf9b8446065388d0f38f8e5d78e702192f0"
+    },
+    {
+      "path": "sources/nonempty-history-upgrade-source-r2/legacy-actors.php",
+      "origin_relative_path": "nonempty-history-upgrade-source-r2/legacy-actors.php",
+      "package": "nonempty-history-upgrade-source-r2",
+      "role": "php-source",
+      "bytes": 25369,
+      "sha256": "5c50e02b84ff972fefdc802eba612c47934b384e314bbbd5130b5c3c55e9f3a5"
+    },
+    {
+      "path": "sources/nonempty-history-upgrade-source-r2/legacy-app.php",
+      "origin_relative_path": "nonempty-history-upgrade-source-r2/legacy-app.php",
+      "package": "nonempty-history-upgrade-source-r2",
+      "role": "php-source",
+      "bytes": 41807,
+      "sha256": "6341bb43552aa4f693640952602568f301ae66cf612d2a645d5dc2a2a52f8126"
+    },
+    {
+      "path": "sources/nonempty-history-upgrade-source-r2/legacy-files-bootstrap.php",
+      "origin_relative_path": "nonempty-history-upgrade-source-r2/legacy-files-bootstrap.php",
+      "package": "nonempty-history-upgrade-source-r2",
+      "role": "php-source",
+      "bytes": 14449,
+      "sha256": "dbe38371567d495d5567189599a025903b91a22ffa6c8b001aab2509baf1375b"
+    },
+    {
+      "path": "sources/nonempty-history-upgrade-source-r2/legacy-history-channel.php",
+      "origin_relative_path": "nonempty-history-upgrade-source-r2/legacy-history-channel.php",
+      "package": "nonempty-history-upgrade-source-r2",
+      "role": "php-source",
+      "bytes": 7408,
+      "sha256": "ab2679e2fdfd8e7bb11bd54b7af4a61e236a72bfaa52135cee2d54931cd36224"
+    },
+    {
+      "path": "sources/nonempty-history-upgrade-source-r2/legacy-history-http.php",
+      "origin_relative_path": "nonempty-history-upgrade-source-r2/legacy-history-http.php",
+      "package": "nonempty-history-upgrade-source-r2",
+      "role": "php-source",
+      "bytes": 36764,
+      "sha256": "2747c8227349c62e4c5f928561ffbb307a6b9c34cf0d24420a0bf15f5aa0a3f2"
+    },
+    {
+      "path": "sources/nonempty-history-upgrade-source-r2/legacy-history-producer.php",
+      "origin_relative_path": "nonempty-history-upgrade-source-r2/legacy-history-producer.php",
+      "package": "nonempty-history-upgrade-source-r2",
+      "role": "php-source",
+      "bytes": 922250,
+      "sha256": "cd5c5fe68cb3dac4c53b8c19a3d584262309a99772a1ee4dd441f5f0d96bffaa"
+    },
+    {
+      "path": "sources/nonempty-history-upgrade-source-r2/legacy-history-router.php",
+      "origin_relative_path": "nonempty-history-upgrade-source-r2/legacy-history-router.php",
+      "package": "nonempty-history-upgrade-source-r2",
+      "role": "php-source",
+      "bytes": 5551,
+      "sha256": "e6dea42b0f0ec0f93f7d718426f7be5f5c6963c832409f8f676632a956d2c554"
+    },
+    {
+      "path": "sources/nonempty-history-upgrade-source-r2/legacy-normal-config.php",
+      "origin_relative_path": "nonempty-history-upgrade-source-r2/legacy-normal-config.php",
+      "package": "nonempty-history-upgrade-source-r2",
+      "role": "php-source",
+      "bytes": 26434,
+      "sha256": "df95e3e546f638f79b31ede89ead808f7e641c80941d6ead87ff3c8e13c038b5"
+    },
+    {
+      "path": "sources/nonempty-history-upgrade-source-r2/ms4-host.py",
+      "origin_relative_path": "nonempty-history-upgrade-source-r2/ms4-host.py",
+      "package": "nonempty-history-upgrade-source-r2",
+      "role": "python-source",
+      "bytes": 74827,
+      "sha256": "ca7e3a06e38361a5cd2df14d7b8433cde1c9d1656ef39c4a452cd2a68a22705c"
+    },
+    {
+      "path": "sources/nonempty-history-upgrade-source-r2/ms4-initialize.php",
+      "origin_relative_path": "nonempty-history-upgrade-source-r2/ms4-initialize.php",
+      "package": "nonempty-history-upgrade-source-r2",
+      "role": "php-source",
+      "bytes": 54964,
+      "sha256": "c6d9dd4913e3878157f85b247b7c35345b52b2de77265370717b16381482367a"
+    },
+    {
+      "path": "sources/nonempty-history-upgrade-source-r2/seed-source-inverse.json",
+      "origin_relative_path": "nonempty-history-upgrade-source-r2/seed-source-inverse.json",
+      "package": "nonempty-history-upgrade-source-r2",
+      "role": "static-source-contract",
+      "bytes": 639,
+      "sha256": "c35433231ddcff315931e270d737a022a14818f8aac8c05ed67c3b155e88e14a"
+    },
+    {
+      "path": "sources/published-active-contract-initializer-php-syntax-source-r1/CODE-PINS.json",
+      "origin_relative_path": "published-active-contract-initializer-php-syntax-source-r1/CODE-PINS.json",
+      "package": "published-active-contract-initializer-php-syntax-source-r1",
+      "role": "static-source-contract",
+      "bytes": 421,
+      "sha256": "6944506be3e23c1ee2db1f1f8204b7134058d7d1f80c52a6e11f202503d9908c"
+    },
+    {
+      "path": "sources/published-active-contract-initializer-php-syntax-source-r1/DESIGN.md",
+      "origin_relative_path": "published-active-contract-initializer-php-syntax-source-r1/DESIGN.md",
+      "package": "published-active-contract-initializer-php-syntax-source-r1",
+      "role": "source-documentation",
+      "bytes": 879,
+      "sha256": "b0ff2dfd5530e9384122a93a8fe13595c70f4ecd79183e0905622a6292d77cfd"
+    },
+    {
+      "path": "sources/published-active-contract-initializer-php-syntax-source-r1/launch.py",
+      "origin_relative_path": "published-active-contract-initializer-php-syntax-source-r1/launch.py",
+      "package": "published-active-contract-initializer-php-syntax-source-r1",
+      "role": "orchestration",
+      "bytes": 1079,
+      "sha256": "c3a259bbe623325e68bc738fa38354cb6d3d8ac2504280aaf4687eead748226f"
+    },
+    {
+      "path": "sources/published-active-contract-initializer-php-syntax-source-r1/run.py",
+      "origin_relative_path": "published-active-contract-initializer-php-syntax-source-r1/run.py",
+      "package": "published-active-contract-initializer-php-syntax-source-r1",
+      "role": "orchestration",
+      "bytes": 7085,
+      "sha256": "032b491a448958dbc6b379a9a9fb4e2df77edaaed5090888807011b60ee84a16"
+    },
+    {
+      "path": "sources/published-current-normal-next-source-r2-design-clarification-r1/CLARIFICATION.md",
+      "origin_relative_path": "published-current-normal-next-source-r2-design-clarification-r1/CLARIFICATION.md",
+      "package": "published-current-normal-next-source-r2-design-clarification-r1",
+      "role": "source-documentation",
+      "bytes": 2339,
+      "sha256": "3fd00f2acb1bbc3b0a57f8c845614d6765ebf8d8c782f3c9d8a30f8427300e23"
+    },
+    {
+      "path": "sources/published-current-normal-next-source-r2-design-clarification-r1/PINS.json",
+      "origin_relative_path": "published-current-normal-next-source-r2-design-clarification-r1/PINS.json",
+      "package": "published-current-normal-next-source-r2-design-clarification-r1",
+      "role": "static-source-contract",
+      "bytes": 1104,
+      "sha256": "5e6120d47ef69d5b6bda66ca176944cc13b35aaa0e585b1247ec4d8350df0072"
+    },
+    {
+      "path": "sources/r20-proof-memory-budget-source-r1/candidate/proof-php-ini/99-ms4-proof-memory.ini",
+      "origin_relative_path": "r20-proof-memory-budget-source-r1/candidate/proof-php-ini/99-ms4-proof-memory.ini",
+      "package": "r20-proof-memory-budget-source-r1",
+      "role": "static-source-contract",
+      "bytes": 18,
+      "sha256": "986c7e4b2587348a8d5ba59312a2106d38bbefec35acda4e7e5c14761cfe9ff1"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/PINS.json",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/PINS.json",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-metadata",
+      "bytes": 93140,
+      "sha256": "67c9baf29f98230cd7a1e0bdd70157f2b3d1ac30b48adab6e241a84f51995b62",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/README.md",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/core/actual-profile/README.md",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-documentation-or-config",
+      "bytes": 93861,
+      "sha256": "f04ff488a6a24ac53088a84d631e5b059f23fc3263fb916d826265f440290179",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/compose.yml",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/core/actual-profile/compose.yml",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "compose-source",
+      "bytes": 13293,
+      "sha256": "40cab7e28f380927bad43c98c65c94f79147a3155224d7e87b154af5b7319aa8",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/ms4-host.py",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/core/actual-profile/ms4-host.py",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "python-source",
+      "bytes": 371328,
+      "sha256": "a12c54514a182ee794e09735e809e10b59c054e29326d3c23e2bbdf74343ec19",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/ms4-initialize.php",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/core/actual-profile/ms4-initialize.php",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "php-source",
+      "bytes": 91460,
+      "sha256": "5331f57a25f8b73e48f81b6d220ba7aff7d6f29773129c70c4e598c3f0cf11f9",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/seed-source-inverse.json",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/core/actual-profile/seed-source-inverse.json",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-metadata",
+      "bytes": 639,
+      "sha256": "c993a6d07c69fa8f534dc39fc2239278187040d909dffbd34d8c888e54a8cf2e",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/interface-v1.json",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/core/actual-profile/interface-v1.json",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-metadata",
+      "bytes": 112889,
+      "sha256": "9335a6ae6a086dd5b63dfa0dff404a355de9c4246d396e96104b4544ec3b03ab",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/source-derivation.json",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/core/actual-profile/source-derivation.json",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-metadata",
+      "bytes": 640200,
+      "sha256": "180d06183f984ee59b2febe9525c38b8957fcf18f2687c15e2dd20b1f4d404f7",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/normal-close-ms4-fulfillment.py",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/core/actual-profile/normal-close-ms4-fulfillment.py",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "python-source",
+      "bytes": 50463,
+      "sha256": "824a3f607cf42c81eca87ce575aaef6fc2c1ace03ad776112766386ea497ea7b",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/verify-zero-ms4-fulfillment.py",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/core/actual-profile/verify-zero-ms4-fulfillment.py",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "python-source",
+      "bytes": 316192,
+      "sha256": "41debd12be4604f5b25a36ec13baa82e5f47a2f08ed7539fda3fc2c06ba8acdf",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-browser-close.mjs",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-browser-close.mjs",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "javascript-source",
+      "bytes": 23762,
+      "sha256": "f4a4378b920ff5069680d0ddbe738957cd653f85848fd835b87c1ba403828f00",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-business-producer.mjs",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-business-producer.mjs",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "javascript-source",
+      "bytes": 85112,
+      "sha256": "cf4e21c8b4ca037450f46b53b29032dfc7147c7df5156fb0ab441013339485da",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-dom-producer.mjs",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-dom-producer.mjs",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "javascript-source",
+      "bytes": 58407,
+      "sha256": "3660aef5db8dfd2a3a1a246d6b0a1d7cba1005d2e96b667e43cd07a05dc8c08b",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-network-capture.mjs",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-network-capture.mjs",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "javascript-source",
+      "bytes": 22253,
+      "sha256": "915a0d55c3f29d3ac415c1e07010e6772d7eb77cd50da7a70884d25879c1c174",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-private-caller.mjs",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-private-caller.mjs",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "javascript-source",
+      "bytes": 21351,
+      "sha256": "0fc9c608b667292fa43a161b5af81f0d09d0361ac855777ef175f19700a41288",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-window-native-bridge.mjs",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-window-native-bridge.mjs",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "javascript-source",
+      "bytes": 93094,
+      "sha256": "52e2ab5ad5c13a895b2dd065177c707397916cb543a898e5af6d830173727371",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/PINS.json",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/browser-v1/PINS.json",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-metadata",
+      "bytes": 1222,
+      "sha256": "a41865e51c03877db56f53b1255e42ce4b8c73944b2efd4bb940035978c4284d",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/reader/ms4-ui-private-reader.mjs",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/browser-v1/reader/ms4-ui-private-reader.mjs",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "javascript-source",
+      "bytes": 14107,
+      "sha256": "940d2a03103b26eab8766a1c50b38928f02d2eece2be1bd19fd1a6fac449fd3f",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ui-business-consumer-contract.json",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ui-business-consumer-contract.json",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-metadata",
+      "bytes": 379822,
+      "sha256": "b6bb0ff8b0a4d0c54a1a090431bb26431a4adb927c01a32ba7051c43de86ce93",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/compose.yml",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/compose.yml",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "compose-source",
+      "bytes": 20968,
+      "sha256": "f060cbb4ff16c57030d1a1767fdbc26f503117607c18b330e40b717a42460e17",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/DESIGN.md",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/DESIGN.md",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-documentation-or-config",
+      "bytes": 954,
+      "sha256": "9b8d4a8c03f6d88151ae86ddd76e6c29872cd22e8d51cf736eeb3f889e5e7711",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/interface-v1.json",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/interface-v1.json",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-metadata",
+      "bytes": 159230,
+      "sha256": "20440db702a06d1a17e4939f22d0253437d1ef72f3727a273b068bf19c869f03",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-host.py",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-host.py",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "python-source",
+      "bytes": 571278,
+      "sha256": "54af1df114c8f67d36c80956598a22d1844020e8e7e3c735018560682264f0d8",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-initialize.php",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-initialize.php",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "php-source",
+      "bytes": 131354,
+      "sha256": "aaa17caacccc4061de43f7e9692d79220c68b988633a89d89b18617e64c0aab4",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-order.png",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-order.png",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "synthetic-image-fixture",
+      "bytes": 234,
+      "sha256": "1cb2b0cfb8e075b494268977c5f6360309edbc4e0800cd5c58399d291c5185b8",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-ui-copy.php",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-ui-copy.php",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "php-source",
+      "bytes": 49275,
+      "sha256": "775d5d941349f91dd7c3468e5f1b6d9e09308942ae8ac3b9c370534ac3717cdc",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-ui-nginx.conf",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-ui-nginx.conf",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-documentation-or-config",
+      "bytes": 4105,
+      "sha256": "033ae09499501ec9ef9a2ab87d5da53687491be06f20615781f2d5b01c4cbca5",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-ui-public-copy.php",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-ui-public-copy.php",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "php-source",
+      "bytes": 25847,
+      "sha256": "0f2a7944b25db42cbf935816b4b9366a599049a28ac77e32bab167b08fec47d0",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/normal-close-ms4-fulfillment.py",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/normal-close-ms4-fulfillment.py",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "python-source",
+      "bytes": 264062,
+      "sha256": "a0b97b63693e2e4d5403021a8f5aa0e58d1382581529ea2b2726a50ff9a91823",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/PINS.json",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/PINS.json",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-metadata",
+      "bytes": 2207,
+      "sha256": "16e1d036bd8e8b0488017515e3cec894c7a71d918a5a41640ce5d1b365c386b0",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/PUBLICATION.json",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/PUBLICATION.json",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-metadata",
+      "bytes": 995,
+      "sha256": "d2b673e2c80443563f87976c4d0795b4dd971ee3d8422a26d90bbfa4954d50c7",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/README.md",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/README.md",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-documentation-or-config",
+      "bytes": 5290,
+      "sha256": "9113de181609092ba46ffb7c8ced51b611e401cf5d33b3515358ab8d1b6e50c8",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/seed-source-inverse.json",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/seed-source-inverse.json",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-metadata",
+      "bytes": 639,
+      "sha256": "c993a6d07c69fa8f534dc39fc2239278187040d909dffbd34d8c888e54a8cf2e",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/source-derivation.json",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/source-derivation.json",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-metadata",
+      "bytes": 4849,
+      "sha256": "90c00a2aeb956fd7d0ff01ceb93d41edbffc1e9ffd847aa99f409c2e533b1de4",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/verify-zero-ms4-fulfillment.py",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/candidate/verify-zero-ms4-fulfillment.py",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "python-source",
+      "bytes": 661698,
+      "sha256": "0a76ac46f8d5a8930977f303d1c32fad02135cafe9aebe2dbe21cbedeaf00de6",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/current-core-aux/CORE-AUX-AUTHORITY.json",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/current-core-aux/CORE-AUX-AUTHORITY.json",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-metadata",
+      "bytes": 996,
+      "sha256": "86d633dab2e1bfaf5e7ec2e79ba9cc1dceb6286d397f35be0413b718699d3770",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/root-source/DESIGN-TASKS.md",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/root-source/DESIGN-TASKS.md",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-documentation-or-config",
+      "bytes": 3197,
+      "sha256": "a9cf2716c6f98742a95c5a0a05aa5c668418677b80cad08deefa98dc0977ab90",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/root-source/INPUTS.json",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/root-source/INPUTS.json",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-metadata",
+      "bytes": 488,
+      "sha256": "16e41d9e10d3833e3a6645278d48c6449ecb26483f0b2be8b84074c3f3b4cbf0",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/root-source/PINS.json",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/root-source/PINS.json",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "source-metadata",
+      "bytes": 662,
+      "sha256": "973f173a5782d84c3c90c368aab0e49b231f67273f7c751426b0f74af9579c49",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/root-source/root-ui-materialize-freeze.py",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/root-source/root-ui-materialize-freeze.py",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "python-source",
+      "bytes": 136859,
+      "sha256": "344482038ab6df22d58256fb51fee6b68ac458e71010fbc403cf150f082d6e4e",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-normal-and-b-source-tree-source-r3/b/root-source/root-ui-start-to-ready.py",
+      "origin_relative_path": "integrated-normal-and-b-source-tree-source-r3/b/root-source/root-ui-start-to-ready.py",
+      "package": "integrated-normal-and-b-source-tree-source-r3",
+      "role": "python-source",
+      "bytes": 56808,
+      "sha256": "de54dc880c807a8709a34784484a562debdc1c9c4b7aefc8120671042059a9da",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/PINS.json",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/PINS.json",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "source-metadata",
+      "bytes": 14595,
+      "sha256": "36aae1201b16d0d268e64d9eab53e1f9c86e38cec156d0882d4b6bb7b06c3c1c",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/launcher/launch.py",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/launcher/launch.py",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "python-source",
+      "bytes": 19274,
+      "sha256": "60c89ce65be5fb860de9fff612011bb8989f1e50a92bf3260db4c521ff5f3e53",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/materializer/INVERSE.json",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/materializer/INVERSE.json",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "source-metadata",
+      "bytes": 1179630,
+      "sha256": "8e07238b42867929cfe554d6bc3168ad1f3aa3895a41589769403f933c2a99b6",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/materializer/PLAN.md",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/materializer/PLAN.md",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "source-documentation-or-config",
+      "bytes": 22623,
+      "sha256": "13ade53d4d47952f90df189bb6d82de739b4c982a414e272ca4743bd5062763c",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/materializer/prepare.py",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/materializer/prepare.py",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "python-source",
+      "bytes": 28512970,
+      "sha256": "61df90ee2426214301c0e6cbecea25f13ae111403ae2cc3327911ad3da0bce08",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/compose.yml",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/compose.yml",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "compose-source",
+      "bytes": 13115,
+      "sha256": "22aed47453c67499c361efa57b24c954433fb5a68863a07ede5896f845451b7b",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/interface-v1.json",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/interface-v1.json",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "source-metadata",
+      "bytes": 110526,
+      "sha256": "13c0a6672fefb30a09b40246dcc819b8d7aa2d9f75fee6a588ca3655efb03824",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/ms4-host.py",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/ms4-host.py",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "python-source",
+      "bytes": 357359,
+      "sha256": "20a97efeee9cf828c151bfb9f4f46b6ce04f4f304c90f439a65ea5672804f862",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/ms4-initialize.php",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/ms4-initialize.php",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "php-source",
+      "bytes": 91460,
+      "sha256": "13982ebc8a4ac9db52490040ada710128122698e941a14db4156422703e9918f",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/normal-close-ms4-fulfillment.py",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/normal-close-ms4-fulfillment.py",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "python-source",
+      "bytes": 48793,
+      "sha256": "bf490a612f4d0dba47578b1b53948939410c87bcb516bd62f21af0e1f5210c87",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/README.md",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/README.md",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "source-documentation-or-config",
+      "bytes": 92239,
+      "sha256": "8ef95e9271dc027b08592f84f05ecc57668f2de5f0656bb28c35cbf37cdabd88",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/seed-source-inverse.json",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/seed-source-inverse.json",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "source-metadata",
+      "bytes": 639,
+      "sha256": "c35433231ddcff315931e270d737a022a14818f8aac8c05ed67c3b155e88e14a",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/source-derivation.json",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/source-derivation.json",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "source-metadata",
+      "bytes": 640200,
+      "sha256": "180d06183f984ee59b2febe9525c38b8957fcf18f2687c15e2dd20b1f4d404f7",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/verify-zero-ms4-fulfillment.py",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/verify-zero-ms4-fulfillment.py",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "python-source",
+      "bytes": 302705,
+      "sha256": "61816d3dbef3a62579e47846901754b874ddf25321d49a528b9648f467da3d20",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/validation/DESIGN-TASKS.md",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/validation/DESIGN-TASKS.md",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "source-documentation-or-config",
+      "bytes": 24222,
+      "sha256": "4d5492560391e61480f1f36fcfb2d2a4433a33cba1a81fa50d94b5caf5c6e00f",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/validation/PINS.json",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/validation/PINS.json",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "source-metadata",
+      "bytes": 358,
+      "sha256": "a5aba6db21420553b0cb1d9247512c0be8f5383081f41b8bf0730c46ac4f9863",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/validation/PROFILE-PINS.json",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/validation/PROFILE-PINS.json",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "source-metadata",
+      "bytes": 1518,
+      "sha256": "2a0ceee3e34e113cd24779695d288061e0bcdd18f8a730eacdd0a456f5ced9bd",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/validation/PROFILE-PUBLICATION.json",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/validation/PROFILE-PUBLICATION.json",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "source-metadata",
+      "bytes": 1473227,
+      "sha256": "2b49f51ed5893ea48d499975b87be830a824ac1084e22aba6beb11bb46918f7a",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/currentb54-next-normal-preparation-r3/normal-source/validation/run.py",
+      "origin_relative_path": "currentb54-next-normal-preparation-r3/normal-source/validation/run.py",
+      "package": "currentb54-next-normal-preparation-r3",
+      "role": "python-source",
+      "bytes": 28528366,
+      "sha256": "f23fd9ecee8447b0a50e328e6253ea9d73e97cc4f604b3c660f50c95f22c2deb",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/PINS.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/PINS.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 9207,
+      "sha256": "c2add24a609ff5185a9f4f971d0455a5a783cf9b55b4eedb16e599a6efec462d",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/DESIGN.md",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/DESIGN.md",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-documentation-or-license",
+      "bytes": 6469,
+      "sha256": "b14167c26a070ee6872b2db40414a0bc150d14bd91a10ead08d34888f332ab74",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/FULL-TREE.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/FULL-TREE.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 4820809,
+      "sha256": "8c205b64636659c412a8926757bd789c23406d7a065b449b81b6e9820916b2d9",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/PROVENANCE.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/PROVENANCE.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 23134,
+      "sha256": "e1899345d9e12635d7ee285f34e82ecb6c3faef1598403dba824e3525d8b64e0",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/QUALIFICATION.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/QUALIFICATION.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 2097,
+      "sha256": "2ce29d5cfea33478df20cc8960a0851ae6211ee580c688121b1ac5f907e022d2",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/R5-SOURCE-DERIVATION.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/R5-SOURCE-DERIVATION.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 5262,
+      "sha256": "95ba05452dec06036762d31c65f43556878595fec7f27fe9d7c24f0da42c71e0",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/READER-FIX-DESIGN.md",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/READER-FIX-DESIGN.md",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-documentation-or-license",
+      "bytes": 3622,
+      "sha256": "2fad384d6aad2a061311af202eef49c81a54d60887e91be87b98a430fa9a1af1",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/README.md",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/README.md",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-documentation-or-license",
+      "bytes": 3921,
+      "sha256": "f20ebd0983b28b0e2fbfb50c8eed5a75230e1f6ad939df32852b8049f280c0a3",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/SOURCE-REPORT.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/SOURCE-REPORT.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 15853,
+      "sha256": "13f5568ca2998735308264a5fb34bce261afaf5b59a17e7a7be8f03f4d378e28",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/STYLUS-ALIASES-DESIGN.md",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/STYLUS-ALIASES-DESIGN.md",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-documentation-or-license",
+      "bytes": 4055,
+      "sha256": "4e0d8795ac760d31283df6e061d09837d8c65c954498fe2f60d748b1ae123fe6",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/build_common.py",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/build_common.py",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 15497,
+      "sha256": "83fd9cce742a4d0c75d417c77a5e0d76887f9665e8f98697723e2b462c383548",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/LICENSE",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/LICENSE",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-documentation-or-license",
+      "bytes": 11357,
+      "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/README.md",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/README.md",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-documentation-or-license",
+      "bytes": 64,
+      "sha256": "5321080250bf750ffbbe46c1047184c5bd42bd9a3cf166cdb2cd6fd9b4274484",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/index.js",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/index.js",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 3141,
+      "sha256": "2ab66760753222a99102ed3e4b1172f50fd5d048ba5f62e0181a9da39d00b14e",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/logo.png",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/logo.png",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "public-tool-logo",
+      "bytes": 4023,
+      "sha256": "46719607502ebe256abff3ee000121c761708258187fb2bd6dac8443845ef32e",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/package.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/package.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 522,
+      "sha256": "8c92f14563f96945ba48ae076548153bf727444854f865b001adecfb67b8f0fc",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/babel-plugin-uni-api/index.js",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/babel-plugin-uni-api/index.js",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 457,
+      "sha256": "ef9ff386de03428469dfe98e88f8e4b8cf8b9eb9a9e7b8ea75ccca0456c712af",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/webpack-optimize-plugin/api.js",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/webpack-optimize-plugin/api.js",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 7144,
+      "sha256": "ea692c2eafea2c268e6fc2d07861a12d4e9ba551cac0a27b4b753d89e264084e",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/webpack-optimize-plugin/component.js",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/webpack-optimize-plugin/component.js",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 1897,
+      "sha256": "a081107af8b43cc7cb04d5c1f0772a3dcaf0afe515e766979a8ca84c257f9863",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/webpack-optimize-plugin/index.js",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/webpack-optimize-plugin/index.js",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 1208,
+      "sha256": "f8fedd62267eb0f33819ac96ea0bda4dcfe33c66e0220720e2b7b0462f42a5b4",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/webpack-optimize-plugin/util.js",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/webpack-optimize-plugin/util.js",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 478,
+      "sha256": "aae615b10529785ef0b2aa90d8b1edd97ec53a7723880e83542b361c529e8b51",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/webpack-style-loader/index.js",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/webpack-style-loader/index.js",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 439,
+      "sha256": "69f80ff4391cf7fc2e8c3c5612b18c957d2d4d147f7bc32d3181fc2d5ac7df5a",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-source-guards.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5-tools/compiler-source-guards.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 1241,
+      "sha256": "dc98c9880114884e2b166e1547fd34b75d88c2fc1d78cbee2b9b89a730cf15f1",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5-tools/explicit-pass-preload.cjs",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5-tools/explicit-pass-preload.cjs",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 12166,
+      "sha256": "a4692cdee10951f07f567170908b444ccace6ac74254bcf0a1aaf52aa1d51e44",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5-tools/optimize-overlay-manifest.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5-tools/optimize-overlay-manifest.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 2632,
+      "sha256": "25419be4b7106b148c6744798942be56faba17ea97286c76dc55855da85c4ec5",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5-tools/stylus-inputs.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5-tools/stylus-inputs.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 6986,
+      "sha256": "c8c6303316ef15daa79c31a5f80feb76177a4b1d032dc506e775e33a3405d499",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/h5_build.py",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/h5_build.py",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 18797,
+      "sha256": "e093b2248d9a4eb6b181775653dce1ed4b2476261dcfc27850918ec6818b515f",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/launch.py",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/launch.py",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 2554,
+      "sha256": "370c3565af6c7de13a40a9a0998f28577b13b79f7661d2f6b327137fda0cf660",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/root-build.py",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/root-build.py",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 4006,
+      "sha256": "71b8ba80deceb1ab1d14d8dc91c86a07c3336a1e6360f7baded2da88be3333c4",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r2/R1-BASELINE.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r2/R1-BASELINE.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 5277,
+      "sha256": "f3ebb33067450d0502be0e3eadd81f582151dcf42bbf1dc6eb45e558056d7775",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r2/R1-PINS.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r2/R1-PINS.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 4822,
+      "sha256": "889a3dd469baafd97cf373ea33494f3fd653f8a34482ff33b90339ec31abb56d",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r2/R1-SOURCE-REPORT.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r2/R1-SOURCE-REPORT.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 5712,
+      "sha256": "c8644f733530f0cc711b17023d3336744975c1644d344bfa8b59d3f8fb907283",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r2/ROOT-READER-V2-ADOPTION.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r2/ROOT-READER-V2-ADOPTION.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 3191,
+      "sha256": "cb9d9d4284bb79d76eb3aa41b6eac978792aa0e07e5c408aee8c143280054501",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r2/SOURCE-PRESERVATION.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r2/SOURCE-PRESERVATION.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 8712,
+      "sha256": "e64e22257e129ace848d2625b77d676a2c6af8577c04245d171bf3712841fff7",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r2/build_common.py.diff",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r2/build_common.py.diff",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 2472,
+      "sha256": "dfb8f94d2dbde980dc037af860de1a24bf9e88637bec03e1569ec31c59b821e9",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r2/build_common.py.r1",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r2/build_common.py.r1",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 14412,
+      "sha256": "538273c0e8d849a05855afd2dd60402d86badd21afda695a08dd39740dbd1292",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r2/read.after.source",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r2/read.after.source",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 1765,
+      "sha256": "1b87f46707769f5645b06acb5bf8bf86b068ccd0988b9743acda10f5315c038d",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r2/read.before.source",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r2/read.before.source",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 871,
+      "sha256": "0129657ab1ed482f21f7114096d1ec551c9847d5dc7129e434153a02f7bf9a5a",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r3/FINITE-EDITS.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r3/FINITE-EDITS.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 9339,
+      "sha256": "e0e9d6ffb7361fddb34b1aa7d0b3fafdd843a25114f10f731072d18abfa06bd4",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r3/R2-BASELINE.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r3/R2-BASELINE.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 6631,
+      "sha256": "6dccc36913366952eefd7967684ce5936df4b6dea1f59fd40849a790998ec9ea",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r3/R2-PINS.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r3/R2-PINS.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 6394,
+      "sha256": "9ded7bcbc7f3726ac31ee3a23baeb193bbbccfb66a28d57422d4a87a4515cd0b",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r3/R2-SOURCE-REPORT.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r3/R2-SOURCE-REPORT.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 12014,
+      "sha256": "4fc7008195429b95faf163c933cba3a1bac528b250635a9c7e2c22c92d59ef2c",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r3/ROOT-STYLUS-AUTHORITY.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r3/ROOT-STYLUS-AUTHORITY.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 56867,
+      "sha256": "24535d0fc3449ab2553008ac18a6eb73c01dbf695f619b8c2b2661192a4bdbc3",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r3/ROOT-STYLUS-R3-ADOPTION.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r3/ROOT-STYLUS-R3-ADOPTION.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 4094,
+      "sha256": "f9d8520533ba2d0e8ec3c5377661644b58dd4fd224ac8f8c09caf09d7cc22bc5",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r3/ROOT-STYLUS-RESULT.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r3/ROOT-STYLUS-RESULT.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 4828,
+      "sha256": "392c53a654986e6c09dcacc058222f609848b1e9287d0be13c668d5d0fda30fa",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r3/SOURCE-PRESERVATION.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r3/SOURCE-PRESERVATION.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 12353,
+      "sha256": "47d3d9d8bb5a555ff34588e731f7bf2c89e179df20df928c2cdaf27a47e3503b",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r3/h5_build.py.diff",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r3/h5_build.py.diff",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 9213,
+      "sha256": "42a98081b6d15b960dbf2ab9422444004422900e41aa37e63dc07623703c0e02",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r3/h5_build.py.r2",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r3/h5_build.py.r2",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 12319,
+      "sha256": "ecc9358ebf4d171b054a33e5b1c7855caa5803d863b01469b3d9d0731c46d18b",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r3/stylus_tree.source",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r3/stylus_tree.source",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 6295,
+      "sha256": "1e013971f3f8406896bd4ae81d7b87b2cc1c1a8d75a644f5c83331f616d21877",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r5/r3-PINS.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r5/r3-PINS.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 8288,
+      "sha256": "c2444cfb0093b8063e04b0f607a08ee2485fb2f888d56823a0dd76532da7c0ca",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r5/r3-QUALIFICATION.json",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r5/r3-QUALIFICATION.json",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-metadata",
+      "bytes": 378,
+      "sha256": "459933c3a83ebd431d0b769fd5f2db0e186585af52960a8945ad96a5ec68213b",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r5/r3-README.md",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r5/r3-README.md",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "source-documentation-or-license",
+      "bytes": 2927,
+      "sha256": "0a90290fc82152263e40736f34c8e2a14fa6c4bdab4122ef0f8187d37e218ea4",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/source-proof-r5/r3-build_common.py",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/source-proof-r5/r3-build_common.py",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 15306,
+      "sha256": "997c04f1b344841cd14e5e21f3dd4de807cd5972323b42e74e944595122bd07f",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-three-frontend-build-source-r5/windows_build.py",
+      "origin_relative_path": "integrated-three-frontend-build-source-r5/windows_build.py",
+      "package": "integrated-three-frontend-build-source-r5",
+      "role": "program-source",
+      "bytes": 10945,
+      "sha256": "26539f48a225625030f53df8fda204773213c35ca30e0da98467d0443f3453c5",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-continuation-20261026-r1/dependency-preflight-r2/admin.json",
+      "origin_relative_path": "integrated-continuation-20261026-r1/dependency-preflight-r2/admin.json",
+      "package": "integrated-continuation-20261026-r1",
+      "role": "source-metadata",
+      "bytes": 11566525,
+      "sha256": "7535000a19b35dc4683a3ec5c6da40ccf857c89198d3b0e074d0ab727145eb7d",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-continuation-20261026-r1/dependency-preflight-r2/merchant.json",
+      "origin_relative_path": "integrated-continuation-20261026-r1/dependency-preflight-r2/merchant.json",
+      "package": "integrated-continuation-20261026-r1",
+      "role": "source-metadata",
+      "bytes": 4271550,
+      "sha256": "faea7f5e40b5c0f4e172419675b35b7d85f5779a57cc86ab4c414940f946889b",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-continuation-20261026-r1/CURRENT-H5-DEPENDENCY-AUTHORITY.json",
+      "origin_relative_path": "integrated-continuation-20261026-r1/CURRENT-H5-DEPENDENCY-AUTHORITY.json",
+      "package": "integrated-continuation-20261026-r1",
+      "role": "source-metadata",
+      "bytes": 5704609,
+      "sha256": "dacec90c49dadcdd760e0f81facc1cf1e5668595219e33b7af1592d750de140c",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    },
+    {
+      "path": "sources/integrated-continuation-20261026-r1/dependency-preflight-r2/npm.json",
+      "origin_relative_path": "integrated-continuation-20261026-r1/dependency-preflight-r2/npm.json",
+      "package": "integrated-continuation-20261026-r1",
+      "role": "source-metadata",
+      "bytes": 337444,
+      "sha256": "559ee2b39970215ac32b56550b4f96b080d6e714e64b0f745652f021f2b9d675",
+      "origin_root": "H:/天俪商城/artifacts/project-organization-20261023"
+    }
+  ],
+  "historical_full_a_required": [
+    "full-a-raw-env-normal-next-source-r1/launcher/launch.py",
+    "full-a-raw-env-normal-next-source-r1/materializer/INVERSE.json",
+    "full-a-raw-env-normal-next-source-r1/materializer/PLAN.md",
+    "full-a-raw-env-normal-next-source-r1/materializer/prepare.py",
+    "full-a-raw-env-normal-next-source-r1/validation/actual-profile/compose.yml",
+    "full-a-raw-env-normal-next-source-r1/validation/actual-profile/interface-v1.json",
+    "full-a-raw-env-normal-next-source-r1/validation/actual-profile/ms4-host.py",
+    "full-a-raw-env-normal-next-source-r1/validation/actual-profile/ms4-initialize.php",
+    "full-a-raw-env-normal-next-source-r1/validation/actual-profile/normal-close-ms4-fulfillment.py",
+    "full-a-raw-env-normal-next-source-r1/validation/actual-profile/README.md",
+    "full-a-raw-env-normal-next-source-r1/validation/actual-profile/seed-source-inverse.json",
+    "full-a-raw-env-normal-next-source-r1/validation/actual-profile/source-derivation.json",
+    "full-a-raw-env-normal-next-source-r1/validation/actual-profile/verify-zero-ms4-fulfillment.py",
+    "full-a-raw-env-normal-next-source-r1/validation/DESIGN-TASKS.md",
+    "full-a-raw-env-normal-next-source-r1/validation/PINS.json",
+    "full-a-raw-env-normal-next-source-r1/validation/PROFILE-PINS.json",
+    "full-a-raw-env-normal-next-source-r1/validation/PROFILE-PUBLICATION.json",
+    "full-a-raw-env-normal-next-source-r1/validation/run.py"
+  ],
+  "not_archived": [
+    "actual Run directories",
+    "created/terminal receipts",
+    "stdout/stderr",
+    "private configuration and actors",
+    "cookies and HAR",
+    "uploads and private data volumes",
+    "build outputs and caches"
+  ],
+  "last_materialization_source_commit": "584532ba22b1824164aa11c06b163715be8c224c",
+  "superseded_profile_only_missing_programs": [
+    "full-a-paid-fulfillment-contract-normal-next-source-r1/materializer/prepare.py",
+    "full-a-paid-fulfillment-contract-normal-next-source-r1/validation/run.py",
+    "full-a-paid-fulfillment-contract-normal-next-source-r1/launcher/launch.py"
+  ],
+  "current_full_a_required": [
+    "full-a-published-current-normal-next-source-r2/launcher/launch.py",
+    "full-a-published-current-normal-next-source-r2/materializer/INVERSE.json",
+    "full-a-published-current-normal-next-source-r2/materializer/PLAN.md",
+    "full-a-published-current-normal-next-source-r2/materializer/prepare.py",
+    "full-a-published-current-normal-next-source-r2/validation/actual-profile/compose.yml",
+    "full-a-published-current-normal-next-source-r2/validation/actual-profile/interface-v1.json",
+    "full-a-published-current-normal-next-source-r2/validation/actual-profile/ms4-host.py",
+    "full-a-published-current-normal-next-source-r2/validation/actual-profile/ms4-initialize.php",
+    "full-a-published-current-normal-next-source-r2/validation/actual-profile/normal-close-ms4-fulfillment.py",
+    "full-a-published-current-normal-next-source-r2/validation/actual-profile/README.md",
+    "full-a-published-current-normal-next-source-r2/validation/actual-profile/seed-source-inverse.json",
+    "full-a-published-current-normal-next-source-r2/validation/actual-profile/source-derivation.json",
+    "full-a-published-current-normal-next-source-r2/validation/actual-profile/verify-zero-ms4-fulfillment.py",
+    "full-a-published-current-normal-next-source-r2/validation/DESIGN-TASKS.md",
+    "full-a-published-current-normal-next-source-r2/validation/PINS.json",
+    "full-a-published-current-normal-next-source-r2/validation/PROFILE-PINS.json",
+    "full-a-published-current-normal-next-source-r2/validation/PROFILE-PUBLICATION.json",
+    "full-a-published-current-normal-next-source-r2/validation/run.py"
+  ],
+  "pipeline_snapshots": [
+    {
+      "package": "full-a-published-current-normal-next-source-r1",
+      "source_commit": "584532ba22b1824164aa11c06b163715be8c224c",
+      "program_members": 18,
+      "status": "FAILED_SOURCE_FREEZE_NO_BUSINESS_RUN"
+    },
+    {
+      "package": "full-a-published-current-normal-next-source-r2",
+      "source_commit": "584532ba22b1824164aa11c06b163715be8c224c",
+      "program_members": 18,
+      "status": "SOURCE_ONLY_NOT_MATERIALIZED_NOT_BUSINESS_RUN"
+    }
+  ],
+  "required_design_clarifications": [
+    "published-current-normal-next-source-r2-design-clarification-r1/CLARIFICATION.md",
+    "published-current-normal-next-source-r2-design-clarification-r1/PINS.json"
+  ],
+  "public_donor_origins": {
+    "integrated-normal-and-b-source-tree-source-r3": "H:/天俪商城/artifacts/project-organization-20261023",
+    "currentb54-next-normal-preparation-r3": "H:/天俪商城/artifacts/project-organization-20261023"
+  },
+  "public_donor_required": {
+    "core9": [
+      "sources/integrated-normal-and-b-source-tree-source-r3/PINS.json",
+      "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/README.md",
+      "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/compose.yml",
+      "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/ms4-host.py",
+      "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/ms4-initialize.php",
+      "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/seed-source-inverse.json",
+      "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/interface-v1.json",
+      "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/source-derivation.json",
+      "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/normal-close-ms4-fulfillment.py",
+      "sources/integrated-normal-and-b-source-tree-source-r3/core/actual-profile/verify-zero-ms4-fulfillment.py"
+    ],
+    "b31": [
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-browser-close.mjs",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-business-producer.mjs",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-dom-producer.mjs",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-network-capture.mjs",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-private-caller.mjs",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ms4-ui-window-native-bridge.mjs",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/PINS.json",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/reader/ms4-ui-private-reader.mjs",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/browser-v1/ui-business-consumer-contract.json",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/compose.yml",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/DESIGN.md",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/interface-v1.json",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-host.py",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-initialize.php",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-order.png",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-ui-copy.php",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-ui-nginx.conf",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/ms4-ui-public-copy.php",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/normal-close-ms4-fulfillment.py",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/PINS.json",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/PUBLICATION.json",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/README.md",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/seed-source-inverse.json",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/source-derivation.json",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/candidate/verify-zero-ms4-fulfillment.py",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/current-core-aux/CORE-AUX-AUTHORITY.json",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/root-source/DESIGN-TASKS.md",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/root-source/INPUTS.json",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/root-source/PINS.json",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/root-source/root-ui-materialize-freeze.py",
+      "sources/integrated-normal-and-b-source-tree-source-r3/b/root-source/root-ui-start-to-ready.py"
+    ],
+    "normal18": [
+      "sources/currentb54-next-normal-preparation-r3/normal-source/PINS.json",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/launcher/launch.py",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/materializer/INVERSE.json",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/materializer/PLAN.md",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/materializer/prepare.py",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/compose.yml",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/interface-v1.json",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/ms4-host.py",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/ms4-initialize.php",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/normal-close-ms4-fulfillment.py",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/README.md",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/seed-source-inverse.json",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/source-derivation.json",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/validation/actual-profile/verify-zero-ms4-fulfillment.py",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/validation/DESIGN-TASKS.md",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/validation/PINS.json",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/validation/PROFILE-PINS.json",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/validation/PROFILE-PUBLICATION.json",
+      "sources/currentb54-next-normal-preparation-r3/normal-source/validation/run.py"
+    ]
+  },
+  "frontend_build_public_inputs": {
+    "schema": 1,
+    "scope": "FIXED_THREE_FRONTEND_PUBLIC_SOURCE_INPUTS",
+    "origin_root": "H:/天俪商城/artifacts/project-organization-20261023",
+    "baseline_pin": {
+      "path": "sources/integrated-three-frontend-build-source-r5/PINS.json",
+      "bytes": 9207,
+      "sha256": "c2add24a609ff5185a9f4f971d0455a5a783cf9b55b4eedb16e599a6efec462d"
+    },
+    "authority_inputs": {
+      "admin": {
+        "path": "sources/integrated-continuation-20261026-r1/dependency-preflight-r2/admin.json",
+        "bytes": 11566525,
+        "sha256": "7535000a19b35dc4683a3ec5c6da40ccf857c89198d3b0e074d0ab727145eb7d"
+      },
+      "merchant": {
+        "path": "sources/integrated-continuation-20261026-r1/dependency-preflight-r2/merchant.json",
+        "bytes": 4271550,
+        "sha256": "faea7f5e40b5c0f4e172419675b35b7d85f5779a57cc86ab4c414940f946889b"
+      },
+      "h5": {
+        "path": "sources/integrated-continuation-20261026-r1/CURRENT-H5-DEPENDENCY-AUTHORITY.json",
+        "bytes": 5704609,
+        "sha256": "dacec90c49dadcdd760e0f81facc1cf1e5668595219e33b7af1592d750de140c"
+      },
+      "npm": {
+        "path": "sources/integrated-continuation-20261026-r1/dependency-preflight-r2/npm.json",
+        "bytes": 337444,
+        "sha256": "559ee2b39970215ac32b56550b4f96b080d6e714e64b0f745652f021f2b9d675"
+      }
+    },
+    "required": [
+      "sources/integrated-three-frontend-build-source-r5/PINS.json",
+      "sources/integrated-three-frontend-build-source-r5/DESIGN.md",
+      "sources/integrated-three-frontend-build-source-r5/FULL-TREE.json",
+      "sources/integrated-three-frontend-build-source-r5/PROVENANCE.json",
+      "sources/integrated-three-frontend-build-source-r5/QUALIFICATION.json",
+      "sources/integrated-three-frontend-build-source-r5/R5-SOURCE-DERIVATION.json",
+      "sources/integrated-three-frontend-build-source-r5/READER-FIX-DESIGN.md",
+      "sources/integrated-three-frontend-build-source-r5/README.md",
+      "sources/integrated-three-frontend-build-source-r5/SOURCE-REPORT.json",
+      "sources/integrated-three-frontend-build-source-r5/STYLUS-ALIASES-DESIGN.md",
+      "sources/integrated-three-frontend-build-source-r5/build_common.py",
+      "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/LICENSE",
+      "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/README.md",
+      "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/index.js",
+      "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/logo.png",
+      "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/package.json",
+      "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/babel-plugin-uni-api/index.js",
+      "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/webpack-optimize-plugin/api.js",
+      "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/webpack-optimize-plugin/component.js",
+      "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/webpack-optimize-plugin/index.js",
+      "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/webpack-optimize-plugin/util.js",
+      "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/packages/webpack-style-loader/index.js",
+      "sources/integrated-three-frontend-build-source-r5/h5-tools/compiler-source-guards.json",
+      "sources/integrated-three-frontend-build-source-r5/h5-tools/explicit-pass-preload.cjs",
+      "sources/integrated-three-frontend-build-source-r5/h5-tools/optimize-overlay-manifest.json",
+      "sources/integrated-three-frontend-build-source-r5/h5-tools/stylus-inputs.json",
+      "sources/integrated-three-frontend-build-source-r5/h5_build.py",
+      "sources/integrated-three-frontend-build-source-r5/launch.py",
+      "sources/integrated-three-frontend-build-source-r5/root-build.py",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r2/R1-BASELINE.json",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r2/R1-PINS.json",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r2/R1-SOURCE-REPORT.json",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r2/ROOT-READER-V2-ADOPTION.json",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r2/SOURCE-PRESERVATION.json",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r2/build_common.py.diff",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r2/build_common.py.r1",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r2/read.after.source",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r2/read.before.source",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r3/FINITE-EDITS.json",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r3/R2-BASELINE.json",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r3/R2-PINS.json",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r3/R2-SOURCE-REPORT.json",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r3/ROOT-STYLUS-AUTHORITY.json",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r3/ROOT-STYLUS-R3-ADOPTION.json",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r3/ROOT-STYLUS-RESULT.json",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r3/SOURCE-PRESERVATION.json",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r3/h5_build.py.diff",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r3/h5_build.py.r2",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r3/stylus_tree.source",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r5/r3-PINS.json",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r5/r3-QUALIFICATION.json",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r5/r3-README.md",
+      "sources/integrated-three-frontend-build-source-r5/source-proof-r5/r3-build_common.py",
+      "sources/integrated-three-frontend-build-source-r5/windows_build.py",
+      "sources/integrated-continuation-20261026-r1/dependency-preflight-r2/admin.json",
+      "sources/integrated-continuation-20261026-r1/dependency-preflight-r2/merchant.json",
+      "sources/integrated-continuation-20261026-r1/CURRENT-H5-DEPENDENCY-AUTHORITY.json",
+      "sources/integrated-continuation-20261026-r1/dependency-preflight-r2/npm.json"
+    ],
+    "declared_empty_directories": [
+      "h5-tools/compiler-overlays/vue-cli-plugin-uni-optimize/.tmp"
+    ]
+  }
+}

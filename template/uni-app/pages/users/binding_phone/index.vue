@@ -39,6 +39,12 @@
 			<view class="btn" @click="submitData">
 				{{$t(`${pageType == 1 ? '绑定手机号' : '立即登录'}`)}}
 			</view>
+			<!-- #ifdef MP -->
+			<navigator v-if="pageType == 0 && configData && configData.phone_auth_switch"
+				class="account-login" url="/pages/users/login/index?mode=account" open-type="redirect" hover-class="none">
+				{{$t(`账号密码登录`)}}
+			</navigator>
+			<!-- #endif -->
 		</view>
 		<view class="protocol" v-if="pageType == 0 && !canGetPrivacySetting">
 			<checkbox-group @click.stop='ChangeIsDefault'>
@@ -76,7 +82,6 @@
 	import {
 		loginMobile,
 		getCodeApi,
-		getUserInfo,
 		phoneSilenceAuth
 	} from "@/api/user.js";
 	import {
@@ -108,9 +113,12 @@
 				pageTitle: '绑定手机号',
 				configData: Cache.get('BASIC_CONFIG'),
 				canGetPrivacySetting: false,
+				identityPageActive: true,
+				identityAttemptRevision: 0,
 			}
 		},
 		onLoad(options) {
+			this.identityPageActive = true;
 			if (options.authKey) {
 				this.authKey = options.authKey
 			}
@@ -133,7 +141,19 @@
 				this.isHome = false;
 			}
 		},
+		onUnload() {
+			this.identityPageActive = false;
+			this.identityAttemptRevision++;
+		},
 		methods: {
+			identityScope() {
+				return { revision: this.$store.state.app.authRevision, token: this.$store.state.app.token,
+					attempt: this.identityAttemptRevision };
+			},
+			isIdentityScope(scope) {
+				return this.identityPageActive && scope.attempt === this.identityAttemptRevision &&
+					this.$store.state.app.authRevision === scope.revision && this.$store.state.app.token === scope.token;
+			},
 			onAgree() {
 				this.protocol = true
 			},
@@ -183,28 +203,33 @@
 			},
 			isLogin() {
 				if (!this.rules()) return
+				this.identityAttemptRevision++;
+				let scope = this.identityScope();
 
 				uni.showLoading({
 					title: this.$t(`正在登录中`)
 				});
 				Routine.getCode()
 					.then(code => {
-						phoneLogin({
+						if (!this.isIdentityScope(scope)) return;
+						return phoneLogin({
 								code,
 								spread_spid: app.globalData.spid,
 								spread_code: app.globalData.code,
 								phone: this.phone,
 								captcha: this.captcha,
 							}).then(res => {
-								uni.hideLoading();
+								if (!this.isIdentityScope(scope)) return;
 								let time = res.data.expires_time - this.$Cache.time();
 								this.$store.commit('LOGIN', {
 									token: res.data.token,
 									time: time
 								});
-								this.getUserInfo(res.data.bindName);
+								scope = this.identityScope();
+								return this.getUserInfo(res.data.bindName, scope);
 							})
 							.catch(err => {
+								if (!this.isIdentityScope(scope) || (err && err.staleIdentity)) return;
 								uni.hideLoading();
 								uni.showToast({
 									title: err,
@@ -214,10 +239,14 @@
 							});
 					})
 					.catch(err => {
+						if (!this.isIdentityScope(scope) || (err && err.staleIdentity)) return;
+						uni.hideLoading();
 						console.log(err)
 					});
 			},
 			phoneAuth(key) {
+				this.identityAttemptRevision++;
+				let scope = this.identityScope();
 				uni.showLoading({
 					title: this.$t(`正在登录中`)
 				});
@@ -228,18 +257,21 @@
 				// #ifndef MP
 				met = wechatBindingPhone
 				// #endif
-				met({
+				return met({
 					phone: this.phone,
 					captcha: this.captcha,
 					key
 				}).then(res => {
+					if (!this.isIdentityScope(scope)) return;
 					let time = res.data.expires_time - this.$Cache.time();
 					this.$store.commit('LOGIN', {
 						token: res.data.token,
 						time: time
 					});
-					this.getUserInfo(res.data.bindName);
+					scope = this.identityScope();
+					return this.getUserInfo(res.data.bindName, scope);
 				}).catch(error => {
+					if (!this.isIdentityScope(scope) || (error && error.staleIdentity)) return;
 					uni.hideLoading()
 					this.$util.Tips({
 						title: error
@@ -249,13 +281,12 @@
 			/**
 			 * 获取个人用户信息
 			 */
-			getUserInfo(new_user) {
+			getUserInfo(new_user, scope = this.identityScope()) {
 				let that = this;
-				getUserInfo().then(res => {
+				return this.$store.dispatch('USERINFO', true).then(user => {
+					if (!this.isIdentityScope(scope) || this.$store.state.app.verifiedUid !== String(user.uid)) return;
 					uni.hideLoading();
-					that.userInfo = res.data;
-					that.$store.commit('SETUID', res.data.uid);
-					that.$store.commit('UPDATE_USERINFO', res.data);
+					that.userInfo = JSON.parse(JSON.stringify(user));
 					if (new_user) {
 						this.isShow = true
 					} else {
@@ -436,6 +467,20 @@
 				line-height: 44rpx;
 				margin-top: 48rpx;
 				letter-spacing: 1px;
+			}
+
+			.account-login {
+				display: flex;
+				align-items: center;
+				justify-content: center;
+				box-sizing: border-box;
+				width: 100%;
+				min-height: 72rpx;
+				margin-top: 16rpx;
+				font-size: 28rpx;
+				line-height: 40rpx;
+				text-align: center;
+				color: var(--view-theme);
 			}
 		}
 	}

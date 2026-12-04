@@ -13,6 +13,26 @@ use think\facade\Route;
 /**
  * 订单路由
  */
+// Private order-form images retain the current original order-info grant.
+Route::group(function () {
+    Route::post('order/info/<root_id>/form-files/<asset_id>/read-ticket','v1.order.OrderFormFile/read')->option(['real_name'=>'订单表单原图票据']);
+    Route::get('order/info/<root_id>/form-files/<asset_id>/content','v1.order.OrderFormFile/read')->option(['real_name'=>'订单表单原图']);
+})->middleware([
+    \app\http\middleware\AllowOriginMiddleware::class,
+    \app\adminapi\middleware\AdminAuthTokenMiddleware::class,
+    \app\adminapi\middleware\OrderFormReadPermissionMiddleware::class,
+    \app\adminapi\middleware\AdminLogMiddleware::class
+])->option(['mark'=>'order','mark_name'=>'订单管理']);
+
+// This fixed legacy stream verifies the current original order-info grant in its named service.
+Route::group(function () {
+    Route::get('order/form/legacy/orders/<order_id>/files/<asset_id>/content','v1.order.LegacyOrderFormFile/read')->option(['real_name'=>'旧订单资料原图','legacy_order_form_reader'=>'platform']);
+})->middleware([
+    \app\http\middleware\AllowOriginMiddleware::class,
+    \app\adminapi\middleware\AdminAuthTokenMiddleware::class,
+    \app\adminapi\middleware\AdminLogMiddleware::class
+])->option(['mark'=>'order','mark_name'=>'订单管理']);
+
 Route::group('order', function () {
     //获取快递信息
     Route::get('kuaidi_coms', 'v1.order.StoreOrder/getKuaidiComs')->option(['real_name' => '获取快递信息']);
@@ -140,6 +160,17 @@ Route::group('order', function () {
     \app\adminapi\middleware\AdminCheckRoleMiddleware::class,
     \app\adminapi\middleware\AdminLogMiddleware::class
 ])->option(['mark' => 'order', 'mark_name' => '订单管理']);
+
+// Private materials reuse each consumer's current original action grant, with no broad ACL exception.
+Route::group(function () {
+    Route::post('refund/<reader_kind>/<refund_id>/materials/<asset_id>/read-ticket','v1.order.LegacyRefundMaterial/read')->option(['real_name'=>'旧退款材料读票据','legacy_refund_private_reader'=>'platform']);
+    Route::get('refund/<reader_kind>/<refund_id>/materials/<asset_id>/content','v1.order.LegacyRefundMaterial/read')->option(['real_name'=>'旧退款材料原图','legacy_refund_private_reader'=>'platform']);
+})->middleware([
+    \app\http\middleware\AllowOriginMiddleware::class,
+    \app\adminapi\middleware\AdminAuthTokenMiddleware::class,
+    \app\adminapi\middleware\LegacyRefundReadPermissionMiddleware::class,
+    \app\adminapi\middleware\AdminLogMiddleware::class
+])->option(['mark'=>'refund','mark_name'=>'退款订单']);
 
 /**
  * 售后 相关路由

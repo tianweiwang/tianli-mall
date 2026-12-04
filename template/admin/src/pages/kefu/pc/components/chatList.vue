@@ -1,16 +1,18 @@
 <template>
   <div class="chatList">
-    <!-- <div class="tab-head">
-      <div
+    <div class="tab-head">
+      <button
+        type="button"
         class="item"
         :class="{ active: item.key == hdTabCur }"
-        v-for="(item, index) in hdTab"
-        :key="index"
+        :aria-pressed="item.key == hdTabCur"
+        v-for="item in hdTab"
+        :key="item.key"
         v-db-click @click="changeTab(item)"
       >
         {{ item.title }}
-      </div>
-    </div> -->
+      </button>
+    </div>
     <div class="scroll-box">
       <vue-scroll :ops="ops" @handle-scroll="handleScroll" v-if="userList.length > 0">
         <div
@@ -134,6 +136,10 @@ export default {
           key: 0,
           title: '用户列表',
         },
+        {
+          key: 1,
+          title: '游客列表',
+        },
       ],
       userList: [],
       curId: '',
@@ -177,9 +183,21 @@ export default {
       return dayjs.unix(value).format('M月D日 HH:mm');
     },
   },
+  beforeDestroy() {
+    if (this._recordSocket) {
+      this._recordSocket.$off('reply', this._recordReply);
+      this._recordSocket.$off('chat', this._recordAck);
+    }
+  },
   mounted() {
     let that = this;
     Socket.then((ws) => {
+      if (this._isDestroyed) return;
+      this._recordSocket = ws;
+      this._recordReply = (data) => this.syncRecordSummary(data, false);
+      this._recordAck = (data) => this.syncRecordSummary(data, true);
+      ws.$on('reply', this._recordReply);
+      ws.$on('chat', this._recordAck);
       //用户转接
       ws.$on('transfer', (data) => {
         let status = false;
@@ -235,6 +253,26 @@ export default {
     this.getList();
   },
   methods: {
+    syncRecordSummary(data, outgoing) {
+      const record = data && data.recored;
+      const socket = this._recordSocket;
+      if (!record || !record.id || !socket || !socket.isAuthenticated('kefu')) return;
+      const owner = Number(socket.identity.uid);
+      const from = Number(data.uid);
+      const to = Number(data.to_uid);
+      const tourist = Number(data.is_tourist);
+      if (Number(record.user_id) !== to || Number(record.to_uid) !== from
+        || Number(record.is_tourist) !== tourist || (outgoing ? from : to) !== owner) return;
+      const index = this.userList.findIndex((row) => Number(row.user_id) === owner
+        && Number(row.to_uid) === (outgoing ? to : from) && Number(row.is_tourist) === tourist
+        && (outgoing || String(row.id) === String(record.id)));
+      if (index === -1) return;
+      // The receipt holds the recipient's row. Keep this list's own identity and unread state.
+      const row = { ...this.userList[index], message: record.message,
+        message_type: record.message_type, update_time: record.update_time };
+      this.userList.splice(index, 1);
+      this.userList.unshift(row);
+    },
     //切换
     changeTab(item) {
       if (this.hdTabCur == item.key) return;
@@ -242,7 +280,9 @@ export default {
       this.isScroll = true;
       this.page = 1;
       this.userList = [];
+      this.curId = '';
       this.$emit('changeType', item.key);
+      this.$emit('setDataId', 0);
       this.getList();
     },
     getList() {
@@ -301,24 +341,41 @@ export default {
     justify-content: space-between;
     height: 50px;
     flex-shrink: 0;
-    padding: 0 52px;
+    padding: 0 10px;
+    gap: 8px;
     font-size: 14px;
     color: #000000;
     .item {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex: 1;
+      min-width: 0;
+      min-height: 36px;
+      padding: 0 8px;
+      border: 0;
+      background: transparent;
+      font: inherit;
+      color: inherit;
       position: relative;
       cursor: pointer;
+      &:focus-visible {
+        outline: 2px solid var(--prev-color-primary);
+        outline-offset: 2px;
+      }
       &:after {
         display: none;
         content: ' ';
         position: absolute;
         left: 50%;
-        bottom: -15px;
+        bottom: 0;
         transform: translateX(-50%);
         height: 2px;
         width: 100%;
         background: var(--prev-color-primary);
       }
       &.active {
+        font-weight: 600;
         color: var(--prev-color-primary);
         &:after {
           display: block;

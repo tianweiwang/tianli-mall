@@ -11,6 +11,8 @@
 namespace app\api\controller\v1\admin;
 
 use app\Request;
+use app\services\marketplace\order\MarketplaceTradePolicy;
+use crmeb\exceptions\ApiException;
 use app\services\order\DeliveryServiceServices;
 use app\services\order\StoreOrderCartInfoServices;
 use app\services\order\StoreOrderCreateServices;
@@ -58,12 +60,13 @@ class StoreOrderController
      * @throws \think\db\exception\DbException
      * @throws \think\db\exception\ModelNotFoundException
      */
-    public function express(StoreOrderServices $orderServices, StoreOrderCartInfoServices $services, ExpressServices $expressServices, $uni, $type = '')
+    public function express(Request $request, StoreOrderServices $orderServices, StoreOrderCartInfoServices $services, ExpressServices $expressServices, $uni, $type = '')
     {
         if ($type == 'refund') {
             /** @var StoreOrderRefundServices $refundService */
             $refundService = app()->make(StoreOrderRefundServices::class);
-            $order = $refundService->refundDetail($uni);
+            $order = $this->savedMarketplaceRefund($refundService,$orderServices,(string)$uni)
+                ? $refundService->getUserRefundDetail((string)$uni,(int)$request->uid()) : $refundService->refundDetail($uni);
             $express = $order['refund_express'];
             $cacheName = $uni . $express;
             $orderInfo = [];
@@ -86,6 +89,9 @@ class StoreOrderController
         } else {
             if (!$uni || !($order = $orderServices->getUserOrderDetail($uni, 0, []))) {
                 return app('json')->fail('订单不存在');
+            }
+            if(!MarketplaceTradePolicy::savedOrderIsLegacy($order->toArray())){
+                $order=$orderServices->getUserOrderByKey(app()->make(StoreOrderEconomizeServices::class),(string)$uni,(int)$request->uid());
             }
             if ($type != 'refund' && ($order['delivery_type'] != 'express' || !$order['delivery_id'])) {
                 return app('json')->fail('快递单号不存在');
@@ -171,11 +177,7 @@ class StoreOrderController
             ['keyword', '', '', 'real_name'],
             ['pay_type', ''],
         ]);
-        $where['is_system_del'] = 0;
-        if (!in_array($where['status'], [-1, -2, -3])) {
-            $where['pid'] = 0;
-        }
-        return app('json')->success($this->service->getWapAdminOrderList($where));
+        return app('json')->success($this->service->getWapAdminOrderList($where,'mobile',(int)$request->uid()));
     }
 
     /**
@@ -191,9 +193,9 @@ class StoreOrderController
      */
     public function detail(Request $request, StoreOrderServices $services, UserServices $userServices, $orderId)
     {
-        $economizeServices = app()->make(StoreOrderEconomizeServices::class);
-        $orderData = $services->getUserOrderByKey($economizeServices, $orderId, 0);
-        $orderData['nickname'] = $userServices->value(['uid' => $orderData['uid']], 'nickname');
+        $economizeServices=app()->make(StoreOrderEconomizeServices::class);
+        $orderData=$services->readMobileOrderDetail($economizeServices,(string)$orderId,(int)$request->uid(),
+            $request->get('fulfillment_page',1,''),$request->get('fulfillment_limit',20,''));
         return app('json')->success($orderData);
     }
 
@@ -205,12 +207,13 @@ class StoreOrderController
      */
     public function delivery_gain(UserServices $userServices, $orderId)
     {
-        $order = $this->service->getOne(['order_id' => $orderId], 'real_name,user_phone,user_address,order_id,uid,status,paid,id');
+        $order = $this->service->getOne(['order_id' => $orderId], 'real_name,user_phone,user_address,order_id,uid,status,paid,id,marketplace_trade_version');
         if (!$order) return app('json')->fail('订单不存在');
+        MarketplaceTradePolicy::assertLegacyOrder($order->getData());
         if ($order['paid']) {
             $order['nickname'] = $userServices->value(['uid' => $order['uid']], 'nickname');
             $order['config_export_open'] = (bool)((int)sys_config('config_export_open'));
-            $order = $order->hidden(['uid', 'status', 'paid'])->toArray();
+            $order = $order->hidden(['uid', 'status', 'paid', 'marketplace_trade_version'])->toArray();
             return app('json')->success($order);
         }
         return app('json')->fail('获取失败');
@@ -330,8 +333,8 @@ class StoreOrderController
         ];
 
         if ($type == 1) {//销售额
-            $frontPrice = $orderService->sum($order_where + ['time' => [$front, $start - 1]], 'pay_price', true);
-            $afterPrice = $orderService->sum($order_where + ['time' => [$start, $stop]], 'pay_price', true);
+            $frontPrice = $orderService->commercialSum($order_where + ['time' => [$front, $start - 1]], 'pay_price', true);
+            $afterPrice = $orderService->commercialSum($order_where + ['time' => [$start, $stop]], 'pay_price', true);
             $chartInfo = $orderService->chartTimePrice($start, $stop);
             $data['chart'] = $chartInfo;//营业额图表数据
             $data['time'] = $afterPrice;//时间区间营业额
@@ -343,8 +346,8 @@ class StoreOrderController
             $data['increase_time'] = abs($increase); //同比上个时间区间增长营业额
             $data['increase_time_status'] = $increase >= 0 ? 1 : 2; //同比上个时间区间增长营业额增长 1 减少 2
         } else {//订单数
-            $frontNumber = $orderService->count($order_where + ['time' => [$front, $start - 1]]);
-            $afterNumber = $orderService->count($order_where + ['time' => [$start, $stop]]);
+            $frontNumber = $orderService->commercialCount($order_where + ['time' => [$front, $start - 1]]);
+            $afterNumber = $orderService->commercialCount($order_where + ['time' => [$start, $stop]]);
             $chartInfo = $orderService->chartTimeNumber($start, $stop);
             $data['chart'] = $chartInfo;//订单数图表数据
             $data['time'] = $afterNumber;//时间区间订单数
@@ -402,6 +405,13 @@ class StoreOrderController
         if (!$orderRefund) {
             //主动退款主订单详情
             $orderRefund = $orderServices->getOne(['order_id' => $orderId]);
+            if (!$orderRefund) return app('json')->fail('数据不存在');
+            MarketplaceTradePolicy::assertLegacyOrder($orderRefund->getData());
+            if ($orderRefund['pid'] > 0) {
+                $actualParent = $orderServices->get($orderRefund['pid'], ['*']);
+                if (!$actualParent) return app('json')->fail('数据不存在');
+                MarketplaceTradePolicy::assertLegacyOrder($actualParent->getData());
+            }
             $is_admin = 1;
             if ($services->count(['store_order_id' => $orderRefund['id'], 'refund_type' => [0, 1, 2, 4, 5], 'is_cancel' => 0, 'is_del' => 0])) {
                 return app('json')->fail('请先处理售后申请');
@@ -417,6 +427,12 @@ class StoreOrderController
             $orderInfo = $this->service->get((int)$orderRefund['store_order_id']);
             if (!$orderInfo) {
                 return app('json')->fail('数据不存在');
+            }
+            MarketplaceTradePolicy::assertLegacyOrder($orderInfo->getData());
+            if ($orderInfo['pid'] > 0) {
+                $actualParent = $orderServices->get($orderInfo['pid'], ['*']);
+                if (!$actualParent) return app('json')->fail('数据不存在');
+                MarketplaceTradePolicy::assertLegacyOrder($actualParent->getData());
             }
             if (!in_array($orderRefund['refund_type'], [1, 2, 5])) {
                 return app('json')->fail('售后订单状态不支持该操作');
@@ -623,7 +639,7 @@ class StoreOrderController
             ['keywords', '', '', 'real_name'],
         ]);
         $where['is_cancel'] = 0;
-        $data = $services->refundList($where)['list'];
+        $data = $services->refundList($where,'mobile',(int)$request->uid(),true)['list'];
         return app('json')->success($data);
     }
 
@@ -633,10 +649,22 @@ class StoreOrderController
      * @param $uni
      * @return mixed
      */
-    public function refundOrderDetail(StoreOrderRefundServices $services, $uni)
+    public function refundOrderDetail(Request $request, StoreOrderRefundServices $services, StoreOrderServices $orders, $uni)
     {
-        $data = $services->refundDetail($uni);
+        $data = $this->savedMarketplaceRefund($services,$orders,(string)$uni)
+            ? $services->getUserRefundDetail((string)$uni,(int)$request->uid()) : $services->refundDetail($uni);
+        if(($data['schema']??null)!==2)$data=app()->make(\app\services\marketplace\assets\CustomerLegacyRefundAssetServices::class)->project($data);
         return app('json')->success($data);
+    }
+
+    /** Version comes from the real saved parent, never current config or a client's requested role. */
+    private function savedMarketplaceRefund(StoreOrderRefundServices $refunds,StoreOrderServices $orders,string $uni):bool
+    {
+        $refund=$refunds->get(['order_id'=>$uni],['store_order_id']);
+        if(!$refund)return false;
+        $parent=$orders->get($refund['store_order_id'],['marketplace_trade_version']);
+        if(!$parent)throw new ApiException('订单不存在');
+        return !MarketplaceTradePolicy::savedOrderIsLegacy($parent->toArray());
     }
 
     /**
@@ -659,8 +687,7 @@ class StoreOrderController
         if (!$order = $services->get(['order_id' => $order_id])) {
             return app('json')->fail('订单不存在');
         }
-        $order->remark = $remark;
-        if ($order->save()) {
+        if ($services->updateRemark((int)$order->getData('id'),(string)$remark)) {
             return app('json')->success('备注成功');
         } else
             return app('json')->fail('备注失败');

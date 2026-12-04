@@ -11,6 +11,9 @@
 
 namespace app;
 
+use app\services\marketplace\context\MerchantContext;
+use app\dao\marketplace\scope\PlatformScope;
+use crmeb\exceptions\MerchantUnauthenticatedException;
 use Spatie\Macroable\Macroable;
 
 /**
@@ -28,6 +31,117 @@ use Spatie\Macroable\Macroable;
 class Request extends \think\Request
 {
     use Macroable;
+
+    /** A verified value belongs only to this request instance. */
+    private ?MerchantContext $merchantContextValue = null;
+    private ?PlatformScope $platformScopeValue = null;
+
+    /** Diagnostic identity belongs to this HTTP request, independently of its actor. */
+    private ?string $runtimeRequestIdValue = null;
+
+    /** Fingerprint of the opaque token actually accepted for this request; never a credential. */
+    private ?string $verifiedTokenFingerprintValue = null;
+
+    /** Exact facts returned by this request's successful administrator verification. */
+    private ?array $verifiedAdminSessionValue = null;
+
+    public function runtimeRequestId(): string
+    {
+        if ($this->runtimeRequestIdValue === null) {
+            // This FastCGI parameter is set by our gateway; HTTP headers have a different SERVER key.
+            $gatewayId = $this->server('MARKETPLACE_REQUEST_ID', '');
+            $this->runtimeRequestIdValue = is_string($gatewayId)
+                && preg_match('/\A[a-f0-9]{32}\z/D', $gatewayId) === 1
+                ? $gatewayId : bin2hex(random_bytes(16));
+        }
+        return $this->runtimeRequestIdValue;
+    }
+
+    public function setVerifiedTokenFingerprint(string $fingerprint): void
+    {
+        if (preg_match('/\A[a-f0-9]{64}\z/D', $fingerprint) !== 1) {
+            throw new \crmeb\exceptions\AuthUnavailableException();
+        }
+        $this->verifiedTokenFingerprintValue = $fingerprint;
+    }
+
+    public function verifiedTokenFingerprint(): string
+    {
+        if ($this->verifiedTokenFingerprintValue === null) {
+            throw new \crmeb\exceptions\AuthUnavailableException();
+        }
+        return $this->verifiedTokenFingerprintValue;
+    }
+
+    public function clearVerifiedTokenFingerprint(): void
+    {
+        $this->verifiedTokenFingerprintValue = null;
+    }
+
+    public function setVerifiedAdminSession(array $verified): void
+    {
+        $keys = array_keys($verified);
+        sort($keys, SORT_STRING);
+        if ($keys !== ['fingerprint', 'id', 'sid', 'version']) throw new \crmeb\exceptions\AuthUnavailableException();
+        foreach (['id', 'sid', 'version', 'fingerprint'] as $field) {
+            if (!is_string($verified[$field])) throw new \crmeb\exceptions\AuthUnavailableException();
+        }
+        if (preg_match('/\A[1-9][0-9]{0,9}\z/D', $verified['id']) !== 1
+            || (strlen($verified['id']) === 10 && strcmp($verified['id'], '4294967295') > 0)
+            || preg_match('/\A[a-f0-9]{32}\z/D', $verified['sid']) !== 1
+            || preg_match('/\A[a-f0-9]{32}\z/D', $verified['version']) !== 1
+            || preg_match('/\A[a-f0-9]{64}\z/D', $verified['fingerprint']) !== 1
+            || !hash_equals($this->verifiedTokenFingerprint(), $verified['fingerprint'])) throw new \crmeb\exceptions\AuthUnavailableException();
+        $this->verifiedAdminSessionValue = [
+            'id' => $verified['id'], 'sid' => $verified['sid'],
+            'version' => $verified['version'], 'fingerprint' => $verified['fingerprint'],
+        ];
+    }
+
+    public function verifiedAdminSession(): array
+    {
+        if ($this->verifiedAdminSessionValue === null) throw new \crmeb\exceptions\AuthUnavailableException();
+        return $this->verifiedAdminSessionValue;
+    }
+
+    public function clearVerifiedAdminSession(): void
+    {
+        $this->verifiedAdminSessionValue = null;
+    }
+
+    public function setPlatformScope(PlatformScope $scope): void
+    {
+        $this->platformScopeValue = $scope;
+    }
+
+    public function platformScope(): PlatformScope
+    {
+        if ($this->platformScopeValue === null) throw new MerchantUnauthenticatedException();
+        return $this->platformScopeValue;
+    }
+
+    public function clearPlatformScope(): void
+    {
+        $this->platformScopeValue = null;
+    }
+
+    public function setMerchantContext(MerchantContext $context): void
+    {
+        $this->merchantContextValue = $context;
+    }
+
+    public function merchantContext(): MerchantContext
+    {
+        if ($this->merchantContextValue === null) {
+            throw new MerchantUnauthenticatedException();
+        }
+        return $this->merchantContextValue;
+    }
+
+    public function clearMerchantContext(): void
+    {
+        $this->merchantContextValue = null;
+    }
 
     /**
      * 不过滤变量名

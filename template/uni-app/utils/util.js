@@ -585,9 +585,38 @@ export default {
     opt,
     successCallback,
     errorCallback,
-    sizeCallback
+    sizeCallback,
+    completionCallback,
+    current
   ) {
     let that = this;
+    const scoped = typeof current === "function";
+    const original = scoped ? {token: store.state.app.token, authRevision: store.state.app.authRevision, verifiedUid: store.state.app.verifiedUid} : null;
+    const active = () => {
+      if (!scoped) return true;
+      try {
+        return typeof original.token === "string" && !!original.token && Number.isSafeInteger(original.authRevision) && original.authRevision >= 0 &&
+          typeof original.verifiedUid === "string" && /^[1-9][0-9]*$/.test(original.verifiedUid) && current() === true &&
+          store.state.app.token === original.token && store.state.app.authRevision === original.authRevision && store.state.app.verifiedUid === original.verifiedUid;
+      } catch (error) { return false; }
+    };
+    let completed = false;
+    const finish = () => {
+      if (!active()) return;
+      if (!completed) {
+        completed = true;
+        if (completionCallback) {
+          uni.hideLoading();
+          completionCallback();
+        }
+      }
+    };
+    const guarded = callback => function (...args) {
+      if (!active()) return;
+      try { return callback.apply(this, args); }
+      catch (error) { if (!active()) return; finish(); throw error; }
+    };
+    if (!active()) return;
     if (typeof opt === "string") {
       let url = opt;
       opt = {};
@@ -599,17 +628,19 @@ export default {
       is_load = opt.is_load || true,
       uploadUrl = opt.url || "",
       inputName = opt.name || "pics",
-      fileType = opt.fileType || "image";
-    uni.chooseImage({
+      fileType = opt.fileType || "image",
+      onUploadTask = opt.onUploadTask;
+    try { uni.chooseImage({
       count: count, //最多可以选择的图片总数
       sizeType: sizeType, // 可以指定是原图还是压缩图，默认二者都有
       sourceType: sourceType, // 可以指定来源是相册还是相机，默认二者都有
-      success: function (res) {
+      success: guarded(function (res) {
         //启动上传等待中...
         let imgSrc;
+        if (!active()) return;
         uni.getImageInfo({
           src: res.tempFilePaths[0],
-          success(ress) {
+          success: guarded(function (ress) {
             uni.showLoading({
               title: i18n.t(`图片上传中`),
             });
@@ -635,6 +666,7 @@ export default {
                 w: canvasWidth,
                 h: canvasHeight,
               });
+            if (!active()) return;
             let canvas = uni.createCanvasContext("canvas");
             canvas.width = canvasWidth;
             canvas.height = canvasHeight;
@@ -642,27 +674,33 @@ export default {
             canvas.drawImage(ress.path, 0, 0, canvasWidth, canvasHeight);
             canvas.save();
             // 这里的画布drawImage是一种异步属性  可能存在未绘制全就执行了draw的问题  so添加延迟
-            setTimeout((e) => {
-              canvas.draw(true, () => {
+            setTimeout(guarded((e) => {
+              if (!active()) return;
+              canvas.draw(true, guarded(() => {
+                if (!active()) return;
                 uni.canvasToTempFilePath({
                   canvasId: "canvas",
                   fileType: "JPEG",
                   destWidth: canvasWidth,
                   destHeight: canvasHeight,
                   quality: 0.7,
-                  success: function (canvasPath) {
+                  success: guarded(function (canvasPath) {
                     uploadImg(canvasPath.tempFilePath);
-                  },
+                  }),
+                  fail: finish,
                 });
-              });
-            }, 200);
-          },
+              }));
+            }), 200);
+          }),
+          fail: finish,
         });
-      },
-    });
+      }),
+      fail: finish,
+    }); } catch (error) { if (!active()) return; finish(); throw error; }
 
     function uploadImg(filePath) {
-      uni.uploadFile({
+      if (!active()) return;
+      try { const uploadTask = uni.uploadFile({
         url: HTTP_REQUEST_URL + "/api/" + uploadUrl,
         filePath,
         fileType: fileType,
@@ -674,9 +712,9 @@ export default {
           // #ifdef MP
           "Content-Type": "multipart/form-data",
           // #endif
-          [TOKENNAME]: "Bearer " + store.state.app.token,
+          [TOKENNAME]: "Bearer " + (scoped ? original.token : store.state.app.token),
         },
-        success: function (res) {
+        success: guarded(function (res) {
           uni.hideLoading();
           if (res.statusCode == 403) {
             that.Tips({
@@ -685,22 +723,23 @@ export default {
           } else {
             let data = res.data ? JSON.parse(res.data) : {};
             if (data.status == 200) {
-              successCallback && successCallback(data);
+              if (active()) successCallback && successCallback(data);
             } else {
-              errorCallback && errorCallback(data);
-              that.Tips({
+              if (active()) errorCallback && errorCallback(data);
+              if (active()) that.Tips({
                 title: data.msg,
               });
             }
           }
-        },
-        fail: function (res) {
+        }),
+        fail: guarded(function (res) {
           uni.hideLoading();
           that.Tips({
             title: i18n.t(`上传图片失败`),
           });
-        },
-      });
+        }),
+        complete: finish,
+      }); if (typeof onUploadTask === "function") onUploadTask(uploadTask); } catch (error) { if (!active()) return; finish(); throw error; }
     }
   },
   /**
