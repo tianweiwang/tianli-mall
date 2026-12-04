@@ -1078,7 +1078,7 @@ try:
     expect(shell is not None, 'SHELL_AVAILABLE_FOR_PROBE_STATUS')
     with tempfile.TemporaryDirectory() as scratch:
         failing = deploy.info_probe_command('sh', " -c 'echo phpinfo; exit 1'").replace(
-            deploy.PHPINFO_SCRATCH, PurePosixPath(Path(scratch, 'phpinfo').as_posix()).as_posix())
+            deploy.PHPINFO_SCRATCH, shlex.quote(Path(scratch, 'phpinfo').as_posix()))
         result = subprocess.run([shell, '-c', failing], capture_output=True, timeout=60)
     expect(result.returncode == 1 and result.stdout == b'', 'PROBE_PHP_FAILURE_FAILS_PROBE')
     expect(deploy.PHPINFO_SCRATCH.startswith(deploy.PROBE_TMPFS.split(':', 1)[0] + '/'), 'PHPINFO_SCRATCH_ON_TMPFS')
