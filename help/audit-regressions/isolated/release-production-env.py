@@ -22,8 +22,10 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
+import shlex
 import sys
 import tarfile
 import tempfile
@@ -94,14 +96,15 @@ def inputs(service=None, tmpfs=None):
 
 
 def checker_command(environment):
-    """Return the docker create argv check_target builds; nothing is started."""
+    """Return (the docker create argv check_target builds, the env-file contents read while the file existed, and
+    whether it was gone afterwards); nothing is started."""
     seen = []
 
     class Stop(Exception):
         pass
 
     def fake_invoke(argv, **_):
-        seen.append(argv)
+        seen.append((argv, env_file_contents(argv), argv[argv.index('--env-file') + 1]))
         raise Stop()
 
     args = type('Args', (), {'docker': 'docker-not-invoked', 'checker_image': 'sha256:' + 'c' * 64})()
@@ -114,7 +117,18 @@ def checker_command(environment):
         pass
     finally:
         deploy.invoke = original
-    return seen[0]
+    (argv, contents, name), = seen
+    return argv, contents, not os.path.exists(name)
+
+
+def env_file_contents(argv):
+    """The NAME=value lines of the --env-file in a docker create argv, as a dict; the file must be private."""
+    name = argv[argv.index('--env-file') + 1]
+    if os.name != 'nt':
+        expect(os.stat(name).st_mode & 0o777 == 0o600, 'ENV_FILE_PRIVATE')
+    raw = Path(name).read_bytes().decode('utf-8')
+    expect(raw == '' or raw.endswith('\n'), 'ENV_FILE_LINES_TERMINATED')
+    return dict(line.split('=', 1) for line in raw.splitlines())
 
 
 def paired(argv, flag, value):
@@ -125,27 +139,62 @@ def mounted(target, kind='bind'):
     return lambda volumes: [*volumes, {'type': kind, 'source': str(ROOT), 'target': target}]
 
 
-FPM_INFO, CLI_INFO, FPM_DUMP = 'exec php-fpm -i', 'exec php -i', 'exec php-fpm -tt 2>&1'
+def info_command(binary, flags=''):
+    """The probe command that prints phpinfo through the in-container filter (PHPINFO_FILTER)."""
+    return f'{shlex.quote(binary)}{flags} -i 2>/dev/null | {deploy.php_script(deploy.PHPINFO_FILTER)}'
+
+
+FPM_INFO = info_command('/usr/local/sbin/php-fpm')
+CLI_INFO = info_command('/usr/local/bin/php')
+FIXED_INFO = info_command(deploy.PHP_BINARY, deploy.STARTUP_GATE_FLAGS)
+FPM_DUMP = 'exec /usr/local/sbin/php-fpm -tt 2>&1'
 STAMP = '[03-Dec-2026 12:24:59] NOTICE: '
 
 
 SCAN_DIR = '/usr/local/etc/php/conf.d'
 
 
+def filtered(raw):
+    """What PHPINFO_FILTER prints for phpinfo text (a Python port of the PHP script that runs in the probe): stops
+    at the first 'Environment' / 'PHP Variables' line, keeps blank lines, section headings and the PHPINFO_FIELDS
+    lines whole, reduces every other "name => value" line to "name => " and drops continuation lines."""
+    lines = raw.split('\n')
+    lines = lines[:-1] if lines[-1] == '' else lines
+    for index, line in enumerate(lines):
+        if line in deploy.PHPINFO_STOP:
+            lines = lines[:index]
+            break
+    out = []
+    for index, line in enumerate(lines):
+        if line == '':
+            out.append('')
+        elif ' => ' in line:
+            name = line.split(' => ', 1)[0]
+            out.append(line if name in deploy.PHPINFO_FIELDS else name + ' => ')
+        elif (index == 0 or lines[index - 1] == '') and (index + 1 == len(lines) or lines[index + 1] == ''):
+            out.append(line)
+    return ''.join(line + '\n' for line in out)
+
+
 def info(api, order='EGPCS', master=None, ini='(none)', scan=SCAN_DIR, directory='/usr/local/etc/php',
-         pdo='sqlite, mysql'):
-    """phpinfo() text as `php -i` / `php-fpm -i` print it, with the look-alike SAPI line, the ini path block and
-    the PDO driver list of tianli/crmeb-php:acceptance (no php.ini, image conf.d); ini / scan / pdo None drops
-    that line."""
+         pdo='sqlite, mysql', core=(), environment=True):
+    """What the probe returns for `php -i` / `php-fpm -i` after PHPINFO_FILTER: phpinfo() text with the look-alike
+    SAPI line, the ini path block, the Core variables_order and the PDO section of tianli/crmeb-php:acceptance
+    (no php.ini, image conf.d), followed by an Environment part the filter must cut off; ini / scan / pdo None
+    drops that line, `core` adds lines to the Core section."""
     paths = ['Configuration File (php.ini) Path => ' + directory]
     paths += [] if ini is None else ['Loaded Configuration File => ' + ini]
     paths += [] if scan is None else ['Scan this dir for additional .ini files => ' + scan]
     paths += ['Additional .ini files parsed => ' + SCAN_DIR + '/docker-fpm.ini,',
               SCAN_DIR + '/docker-php-ext-sodium.ini', '']
-    return ('phpinfo()\nPHP Version => 8.2.30\n\nSystem => Linux\nServer API => ' + api + '\n'
-            'Server API (SAPI) Abstraction Layer => something else\n' + '\n'.join(paths) + '\nCore\n\n'
-            'variables_order => ' + order + ' => ' + (order if master is None else master) + '\n'
-            'zend.enable_gc => On => On\n' + ('' if pdo is None else 'PDO\n\nPDO drivers => ' + pdo + '\n'))
+    raw = ('phpinfo()\nPHP Version => 8.2.30\n\nSystem => Linux\nServer API => ' + api + '\n'
+           'Server API (SAPI) Abstraction Layer => something else\n' + '\n'.join(paths) + '\nCore\n\n'
+           'variables_order => ' + order + ' => ' + (order if master is None else master) + '\n'
+           + ''.join(line + '\n' for line in core) + 'zend.enable_gc => On => On\n'
+           + ('' if pdo is None else '\nPDO\n\nPDO drivers => ' + pdo + '\n')
+           + ('\nEnvironment\n\nAPP_ENV => testing\nvariables_order => GPCS => GPCS\nPDO drivers => none\n'
+              if environment else ''))
+    return filtered(raw)
 
 
 FPM_MAIN = '/usr/local/etc/php-fpm.conf'
@@ -199,10 +248,10 @@ def decoded(command):
     return source[len(deploy.PHP_ARGUMENTS):], arguments
 
 
-def walk(path, links, out, absent=frozenset(), denied=frozenset()):
+def walk(path, links, out, absent=frozenset(), denied=frozenset(), final=True):
     """PATH_WALKER's walk(): links maps a path to what readlink prints for it ('!' when unreadable); a path in
     absent is missing from its listed parent (it and what follows are visited, not looked up); one in denied
-    cannot be looked up although its parent may hold it."""
+    cannot be looked up although its parent may hold it; the R line is printed only for a final walk."""
     todo, done, followed, missing = [part for part in path.split('/') if part], '', 0, False
     while todo:
         part = todo.pop(0)
@@ -233,13 +282,16 @@ def walk(path, links, out, absent=frozenset(), denied=frozenset()):
             todo = [part for part in target.split('/') if part] + todo
             continue
         done = following
-    out.append('R ' + json.dumps(done or '/'))
+    if final:
+        out.append('R ' + json.dumps(done or '/'))
     return done or '/'
 
 
 def path_walker(arguments, links, scans=None, globs=None, absent=frozenset(), denied=frozenset()):
     """PATH_WALKER's output. scans maps a scan directory to its entries (None: it cannot be listed); globs maps an
-    include pattern to the paths expand() considers (default: its parent, then the pattern with '*' as 'x')."""
+    include pattern to what expand() considers: a list of final paths, or (intermediates, finals) with each
+    intermediate a (path, remaining pattern) pair (default: every directory above the last component, then the
+    pattern with '*' as 'x')."""
     scans = SCANNED if scans is None else scans
     out = []
 
@@ -267,8 +319,17 @@ def path_walker(arguments, links, scans=None, globs=None, absent=frozenset(), de
             if not all(walked(value + '/' + name) for name in entries if name.endswith('.ini')):
                 return out
         if kind == 'G':
-            names = (globs or {}).get(value, [str(PurePosixPath(value).parent), value.replace('*', 'x')])
-            if not all(walked(name) for name in names):
+            parts = [part for part in value.split('/') if part]
+            default = ([('/' + '/'.join(parts[:i]), '/'.join(parts[i:])) for i in range(1, len(parts))],
+                       [value.replace('*', 'x')])
+            found = (globs or {}).get(value, default)
+            intermediates, finals = found if isinstance(found, tuple) else (default[0], found)
+            for name, rest in intermediates:
+                real = walk(name, links, out, absent, denied, final=False)
+                if not real:
+                    return out
+                out.append('I ' + json.dumps(('' if real == '/' else real) + '/' + rest))
+            if not all(walked(name) for name in finals):
                 return out
         out.append('D ' + str(index))
     return out + ['END']
@@ -287,9 +348,12 @@ def outputs(walker=(*WALKER, 'END'), commands=None, links=None, walked=None, rea
     """Fixed phpinfo / -tt texts, plus a responder for the generated scripts: the PATH lookup, the include walker,
     the path walker (links / scans / globs / absent / denied shape the image it walks, see path_walker; walked
     rewrites its lines) and the readability check."""
-    value = {FPM_INFO: info('FPM/FastCGI'), CLI_INFO: info('Command Line Interface'), FPM_DUMP: dump(pool())}
-    names = {'fpm': FPM_INFO, 'cli': CLI_INFO, 'tt': FPM_DUMP}
+    value = {FPM_INFO: info('FPM/FastCGI'), CLI_INFO: info('Command Line Interface'),
+             FIXED_INFO: info('Command Line Interface'), FPM_DUMP: dump(pool())}
+    names = {'fpm': FPM_INFO, 'cli': CLI_INFO, 'fixed': FIXED_INFO, 'tt': FPM_DUMP}
     value.update({names[key]: body for key, body in changes.items()})
+    for name in (FPM_INFO, CLI_INFO, FIXED_INFO):
+        value[name] = filtered(value[name])
     links = links or {}
 
     def respond(command):
@@ -318,17 +382,28 @@ class FakeDocker:
         self.texts, self.created, self.started, self.removed = texts, {}, [], []
         self.files, self.copied, self.environments = files or {}, [], {}
 
-    def __call__(self, argv, environment=None, **_):
+    def __call__(self, argv, **_):
         if argv[1] == 'create':
             container = uuid.uuid4().hex * 2
             ownership = argv[argv.index('--label') + 1].split('=', 1)[1]
             self.created[container] = (argv, ownership)
-            self.environments[container] = environment
+            expect('-e' not in argv and '--env' not in argv, 'CREATE_NO_INLINE_ENVIRONMENT')
+            self.environments[container] = (
+                {'file': env_file_contents(argv), 'unset': [a[6:] for a in argv if a.startswith('--env=')]}
+                if '--env-file' in argv or any(a.startswith('--env=') for a in argv) else None)
             return (container + '\n').encode()
         if argv[1:3] == ['start', '--attach'] and len(argv) == 4:
             self.started.append(argv[3])
-            command = self.created[argv[3]][0][-1]
-            return (self.texts[command] if command in self.texts else self.texts['*'](command)).encode()
+            create = self.created[argv[3]][0]
+            command = create[-1]
+            if ' -i 2>/dev/null | ' in command:
+                role = FPM_INFO if paired(create, '--user', '0:0') and 'php-fpm' in command.split(' -i', 1)[0] else (
+                    CLI_INFO if paired(create, '--user', '33:33') else FIXED_INFO)
+            elif command.startswith('exec ') and command.endswith(' -tt 2>&1'):
+                role = FPM_DUMP
+            else:
+                role = None
+            return (self.texts[role] if role else self.texts['*'](command)).encode()
         if argv[1] == 'cp' and len(argv) == 4 and argv[3] == '-':
             container, path = argv[2].split(':', 1)
             assert container in self.created and container not in self.removed
@@ -346,7 +421,8 @@ class FakeDocker:
         raise AssertionError('UNEXPECTED_DOCKER_CALL')
 
 
-def probe(texts, scan_dir=None, call=None, path_directories=(), dropped=frozenset(), service_environment=None):
+def probe(texts, scan_dir=None, call=None, path_directories=(), dropped=frozenset(), service_environment=None,
+          capabilities=('--cap-drop=ALL',)):
     """Run the candidate configuration probe (or `call`) against fake Docker; return (reason or None, fake)."""
     fake = FakeDocker(texts)
     original = deploy.invoke
@@ -354,7 +430,7 @@ def probe(texts, scan_dir=None, call=None, path_directories=(), dropped=frozense
     try:
         if call is None:
             deploy.require_candidate_reads_environment('docker-fake', 'sha256:' + 'a' * 64, scan_dir,
-                                                   path_directories, dropped, service_environment)
+                                                   path_directories, dropped, service_environment, capabilities)
         else:
             call('docker-fake', 'sha256:' + 'a' * 64)
     except deploy.Rejected as error:
@@ -537,9 +613,19 @@ try:
                 'PHP_MARKETPLACE_SELF_OPERATED_MER_ID'):
         expect(key in deploy.ENV_KEYS, 'CATALOG_KEY_FORWARDABLE:' + key)
     # The checker reads bare keys through $_ENV; pin EGPCS so a checker php.ini cannot silently drop them.
-    command = checker_command({'APP_ENV': 'production', 'MARKETPLACE_SELF_OPERATED_MER_ID': '9'})
+    command, contents, gone = checker_command({'APP_ENV': 'production', 'MARKETPLACE_SELF_OPERATED_MER_ID': '9'})
     expect(paired(command, '-d', 'variables_order=EGPCS'), 'CHECKER_VARIABLES_ORDER_PINNED')
-    expect(paired(command, '-e', 'MARKETPLACE_SELF_OPERATED_MER_ID'), 'CHECKER_RECEIVES_BARE_SELF_ID')
+    # Round 9: the environment travels in a private --env-file (never argv), so the bare self id is read from it.
+    expect(contents.get('MARKETPLACE_SELF_OPERATED_MER_ID') == '9', 'CHECKER_RECEIVES_BARE_SELF_ID')
+    expect(contents == {'APP_ENV': 'production', 'MARKETPLACE_SELF_OPERATED_MER_ID': '9',
+                        'MARKETPLACE_PRE_UP_ENV_KEYS': json.dumps(['APP_ENV', 'MARKETPLACE_SELF_OPERATED_MER_ID'])},
+           'CHECKER_ENV_FILE_CONTENTS')
+    expect('-e' not in command and '9' not in command and 'production' not in command, 'CHECKER_ARGV_HOLDS_NO_VALUES')
+    expect(gone, 'CHECKER_ENV_FILE_REMOVED')
+    secret = 'R9_UNIQUE_SECRET_VALUE_837265'
+    secret_command, secret_contents, secret_gone = checker_command({'APP_ENV': 'production', 'DATABASE_PASSWORD': secret})
+    expect(secret_contents.get('DATABASE_PASSWORD') == secret and secret not in ' '.join(secret_command)
+           and secret_gone, 'CHECKER_VALUES_ABSENT_FROM_ARGV')
 
     # Positive controls: the shipped release Compose result, with and without an explicit false switch.
     expect(rejected({'APP_ENV': 'production'}) is None, 'PRODUCTION_ACCEPTED')
@@ -599,6 +685,7 @@ try:
     # and socket under /var/run, then drops the workers to www-data. Another user, a dropped capability the
     # entrypoint uses or a read-only root stop the container before any worker starts.
     expect(inputs(service={'user': None, 'cap_drop': [], 'read_only': False}) is None, 'IMAGE_USER_AND_CAPS_ACCEPTED')
+    expect(inputs(service={'cap_add': ['INVALID-NAME']}) == reason, 'INVALID_CAP_ADD_REJECTED')
     for key, value in (('user', 'www-data'), ('user', '33:33'), ('user', '33'), ('user', ''), ('user', '0:33'),
                        ('cap_drop', ['ALL']), ('cap_drop', ['CHOWN']), ('cap_drop', ['KILL']),
                        ('cap_drop', ['SETUID']), ('cap_drop', ['SETGID']), ('cap_drop', ['DAC_OVERRIDE']),
@@ -614,19 +701,24 @@ try:
     # The candidate's own PHP must fill $_ENV, or the bare keys the checker read never reach the application.
     found, fake = probe(outputs())
     expect(found is None, 'PROBE_SHIPPED_IMAGE_ACCEPTED')
-    expect(len(fake.created) == 6 and sorted(fake.started) == sorted(fake.created), 'PROBE_RUNS_SIX_CONTAINERS')
+    # Round 9 adds the fixed-flags phpinfo probe (PHP_BINARY with STARTUP_GATE_FLAGS): seven containers, not six.
+    expect(len(fake.created) == 7 and sorted(fake.started) == sorted(fake.created), 'PROBE_RUNS_SEVEN_CONTAINERS')
     expect(sorted(fake.removed) == sorted(fake.created), 'PROBE_REMOVES_EVERY_CONTAINER')
     for argv, _ in fake.created.values():
         expect(argv[argv.index('--entrypoint') + 1:argv.index('--entrypoint') + 3] == ['/bin/sh', 'sha256:' + 'a' * 64]
                and argv[-2] == '-c', 'PROBE_RUNS_IMAGE_SHELL:' + argv[-1])
-        for flag in ('--pull=never', '--network=none', '--read-only', '--cap-drop=ALL',
+        for flag in ('--pull=never', '--network=none', '--log-driver=none', '--read-only', '--cap-drop=ALL',
                      '--security-opt=no-new-privileges:true'):
             expect(flag in argv, 'PROBE_FLAG:' + flag + ':' + argv[-1])
         expect(paired(argv, '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=8m,mode=1777'), 'PROBE_SCRATCH:' + argv[-1])
-        expect(not any(flag in argv for flag in ('-e', '--env', '--env-file', '--mount', '-v', '--volume', '--network')),
-               'PROBE_NO_ENV_OR_MOUNTS:' + argv[-1])
+        expect(not any(flag in argv for flag in ('-e', '--env', '--mount', '-v', '--volume', '--network')),
+               'PROBE_NO_INLINE_ENV_OR_MOUNTS:' + argv[-1])
     commands = {argv[-1]: argv for argv, _ in fake.created.values()}
-    fixed = {FPM_INFO, CLI_INFO, FPM_DUMP}
+    # Only the four probes that start PHP with the service environment get it, through a private --env-file.
+    for command, argv in commands.items():
+        expect(('--env-file' in argv) == (command in (FPM_INFO, CLI_INFO, FIXED_INFO, FPM_DUMP)),
+               'PROBE_ENV_FILE_ONLY_ON_ENV_PROBES:' + command[:40])
+    fixed = {FPM_INFO, CLI_INFO, FIXED_INFO, FPM_DUMP}
     generated = sorted(command for command in commands if command not in fixed)
     scripts = {decoded(command)[0]: decoded(command)[1] for command in generated if decoded(command)}
     expect(fixed <= set(commands) and len(generated) == 3
@@ -650,18 +742,27 @@ try:
         expect('B' + binary in walked_arguments, 'PROBE_RESOLVES_BINARY:' + binary)
     expect('S' + SCAN_DIR in walked_arguments, 'PROBE_RESOLVES_SCAN_DIR')
     expect('G' + FPM_INCLUDE in walked_arguments, 'PROBE_RESOLVES_GLOB:' + FPM_INCLUDE)
-    # Root probes may list and read what the root FPM master can; the CLI probe runs without that capability.
-    for argv in fake.created.values():
-        argv = argv[0]
-        expect(('--cap-add=DAC_READ_SEARCH' in argv) == paired(argv, '--user', '0:0')
-               and argv.count('--cap-add=DAC_READ_SEARCH') <= 1
-               and not any(a.startswith('--cap-add') and a != '--cap-add=DAC_READ_SEARCH' for a in argv),
-               'PROBE_ROOT_CAPABILITY_ONLY:' + argv[-1])
+    # Root probes carry the service's own capability set (Compose cap_add, then cap_drop); the www-data probe
+    # always drops them all. Round 9 replaces the fixed DAC_READ_SEARCH grant with this rule.
+    for argv, _ in fake.created.values():
+        expect(not any(a.startswith('--cap-add') or a == '--cap-add=DAC_READ_SEARCH' for a in argv),
+               'PROBE_NO_DEFAULT_CAP_ADD:' + argv[-1])
+    granted = ('--cap-add=NET_ADMIN', '--cap-drop=CHOWN', '--cap-drop=KILL')
+    found, fake = probe(outputs(), capabilities=granted)
+    expect(found is None, 'PROBE_CAPABILITIES_ACCEPTED')
+    for argv, _ in fake.created.values():
+        root = paired(argv, '--user', '0:0')
+        expect(all((flag in argv) == root for flag in granted), 'PROBE_ROOT_CAPABILITIES_ONLY:' + argv[-1])
+        expect(argv.count('--cap-drop=ALL') == (0 if root else 1), 'PROBE_NON_ROOT_DROPS_ALL:' + argv[-1])
+        expect(root or not any(a.startswith('--cap-add') for a in argv), 'PROBE_NON_ROOT_ADDS_NOTHING')
+        if root:
+            expect(argv.index('--cap-add=NET_ADMIN') < argv.index('--cap-drop=CHOWN'), 'PROBE_CAP_ADD_BEFORE_DROP')
     # Supervisor starts the FPM master as root (the identity require_image_environment verified) and the CLI
     # workers as www-data; every other probe runs as root too.
     expect(paired(commands[CLI_INFO], '--user', '33:33'), 'PROBE_CLI_AS_WWW_DATA')
     expect(all(paired(argv, '--user', '0:0') for command, argv in commands.items() if command != CLI_INFO),
            'PROBE_FPM_AS_ROOT')
+    expect(paired(commands[FIXED_INFO], '--user', '0:0'), 'PROBE_FIXED_INFO_AS_ROOT')
     expect(probe(outputs(fpm=info('FPM/FastCGI', 'egpcs')))[0] is None, 'PROBE_LOWERCASE_E_ACCEPTED')
     # The CLI workers need only $_ENV and $_SERVER (console argv); FPM requests need every superglobal.
     expect(probe(outputs(cli=info('Command Line Interface', 'ES')))[0] is None, 'PROBE_CLI_ES_ACCEPTED')
@@ -772,7 +873,7 @@ try:
             ('FPM_WRONG_SAPI', outputs(fpm=info('Command Line Interface'))),
             ('CLI_WRONG_SAPI', outputs(cli=info('FPM/FastCGI'))),
             ('FPM_ORDER_MISSING', outputs(fpm='phpinfo()\nServer API => FPM/FastCGI\n')),
-            ('CLI_ORDER_TWICE', outputs(cli=info('Command Line Interface') + 'variables_order => GPCS => GPCS\n')),
+            ('CLI_ORDER_TWICE', outputs(cli=info('Command Line Interface', core=('variables_order => GPCS => GPCS',)))),
             ('POOL_ADMIN_GPCS', outputs(tt=dump(pool('\tphp_admin_value[variables_order] = GPCS')))),
             ('POOL_VALUE_GPCS', outputs(tt=dump(pool('\tphp_value[variables_order] = GPCS')))),
             ('POOL_VALUE_EPCS', outputs(tt=dump(pool('\tphp_value[variables_order] = EPCS')))),
@@ -806,15 +907,38 @@ try:
     wanted = {'APP_ENV': 'production', 'TZ': 'Asia/Shanghai', 'PHP_INI_SCAN_DIR': SCAN_DIR}
     for container, (argv, _) in fake.created.items():
         command, environment = argv[-1], fake.environments[container]
-        if command in (FPM_INFO, CLI_INFO, FPM_DUMP):
-            keys = [argv[i + 1] for i in range(len(argv) - 1) if argv[i] == '-e']
-            expect(keys == sorted(wanted) and environment is not None
-                   and all(environment.get(key) == value for key, value in wanted.items())
-                   and 'UNSET' not in environment, 'PROBE_SCAN_DIR_PASSED:' + command)
+        if command in (FPM_INFO, CLI_INFO, FIXED_INFO, FPM_DUMP):
+            expect(environment is not None and environment['file'] == wanted
+                   and environment['unset'] == ['UNSET'] and '--env=UNSET' in argv,
+                   'PROBE_SCAN_DIR_PASSED:' + command)
             expect(not any(value in argv for value in wanted.values()) and '--env' not in argv,
                    'PROBE_ENVIRONMENT_NOT_IN_ARGV:' + command)
         else:
             expect('-e' not in argv and environment is None, 'PROBE_SCRIPTS_WITHOUT_SERVICE_ENVIRONMENT:' + command)
+        expect(not any(value in ' '.join(argv) for value in ('production', 'Asia/Shanghai')),
+               'PROBE_VALUES_ABSENT_FROM_ARGV')
+        if '--env-file' in argv:
+            expect(not os.path.exists(argv[argv.index('--env-file') + 1]), 'PROBE_ENV_FILE_REMOVED')
+    expect('UNSET' not in deploy.effective_environment(image('UNSET=image-default'), {'UNSET': None}),
+           'NULL_REMOVES_IMAGE_DEFAULT')
+    collision = 'MARKETPLACE_TEST_NULL_COLLISION_R9'
+    previous = os.environ.get(collision)
+    os.environ[collision] = 'local-value'
+    try:
+        expect(probe(outputs(), service_environment={collision: None})[0] == reason,
+               'NULL_LOCAL_ENVIRONMENT_REJECTED')
+    finally:
+        if previous is None:
+            del os.environ[collision]
+        else:
+            os.environ[collision] = previous
+    expect(probe(outputs(), service_environment={'R9_VALUE': 'first\nsecond'})[0] == reason,
+           'ENVIRONMENT_NEWLINE_REJECTED')
+    secret = 'R9_PROBE_SECRET_VALUE_925673'
+    found, secret_fake = probe(outputs(), service_environment={'R9_SECRET': secret})
+    expect(found is None and all(secret not in ' '.join(argv) for argv, _ in secret_fake.created.values())
+           and all(environment is None or environment['file'].get('R9_SECRET') == secret
+                   for environment in secret_fake.environments.values()), 'PROBE_SECRET_ABSENT_FROM_ARGV')
     # runtime-entrypoint runs /usr/local/bin/php itself: a PATH that finds PHP elsewhere is not what starts.
     every_command = [COMMAND_DIRS.get(name, '/usr/local/bin') + '/' + name for name in deploy.ENTRYPOINT_COMMANDS]
     elsewhere = [line if not line.endswith('/php') else '/usr/bin/php' for line in every_command]
@@ -855,6 +979,8 @@ try:
                           ('CLI_SQLITE_ONLY', {'cli': info('Command Line Interface', pdo='sqlite')}),
                           ('CLI_NO_PDO', {'cli': info('Command Line Interface', pdo=None)})):
         expect(probe(outputs(**change))[0] == reason, 'PROBE_PDO_MYSQL_MISSING_REJECTED:' + label)
+    expect(probe(outputs(fixed=info('Command Line Interface', pdo='sqlite')))[0] == reason,
+           'PROBE_FIXED_PDO_MYSQL_MISSING_REJECTED')
     expect(probe(outputs(fpm=info('FPM/FastCGI', pdo='mysql'), cli=info('Command Line Interface', pdo='mysql')))[0]
            is None, 'PROBE_PDO_MYSQL_ONLY_ACCEPTED')
 
@@ -870,11 +996,21 @@ try:
     nested = '/usr/local/etc/pools/*/www.conf'
     nested_walker = (*WALKER, 'INCLUDE ' + json.dumps(nested), 'FILE ' + json.dumps('/usr/local/etc/pools/a/www.conf'),
                      'END')
-    expanded = {nested: ['/usr/local/etc/pools', '/usr/local/etc/pools/a', '/usr/local/etc/pools/a/www.conf',
-                         '/usr/local/etc/pools/b']}
+    expanded = {nested: ([('/usr/local/etc/pools', '*/www.conf'),
+                          ('/usr/local/etc/pools/a', 'www.conf'),
+                          ('/usr/local/etc/pools/b', 'www.conf')], ['/usr/local/etc/pools/a/www.conf'])}
     expect(probe(outputs(walker=nested_walker, globs=expanded))[0] is None, 'PROBE_NESTED_INCLUDE_ACCEPTED')
     expect(probe(outputs(walker=nested_walker, globs=expanded, links={'/usr/local/etc/pools/b': '/var/www/pools'}))[0]
            == reason, 'PROBE_NESTED_INCLUDE_LINK_INTO_MOUNT_REJECTED')
+    var_pattern = '/var/lib/r9-pools/*/www.conf'
+    var_walker = (*WALKER, 'INCLUDE ' + json.dumps(var_pattern), 'END')
+    var_glob = {var_pattern: ([('/var/lib/r9-pools', '*/www.conf'),
+                               ('/var/lib/r9-pools/a', 'www.conf')], [])}
+    expect(probe(outputs(walker=var_walker, globs=var_glob))[0] is None,
+           'GLOB_VAR_LIB_INTERMEDIATE_ACCEPTED')
+    expect(probe(outputs(walker=var_walker, globs=var_glob,
+                         links={'/var/lib/r9-pools/a': '/var/www/runtime/r9'}))[0] == reason,
+           'GLOB_MOUNT_INTERMEDIATE_REJECTED')
 
     # The hashed sources must open for UID 33 at their literal paths.
     found, fake = probe(outputs(), call=deploy.require_sources_readable)
@@ -908,8 +1044,8 @@ try:
     code, receipt, calls, fake = run_main({'APP_ENV': 'production'})
     expect(code == 0 and receipt.get('status') == 'CHECKED', 'MAIN_PRODUCTION_CHECKED')
     expect(('check', {'APP_ENV': 'production'}) in calls, 'MAIN_PRODUCTION_REACHES_CHECKER')
-    # Six configuration probes, then the readability probe once the sources are hashed.
-    expect(len(fake.created) == 7 and calls[0] == 'manifest', 'MAIN_PROBES_BEFORE_MANIFEST')
+    # The fixed-binary -i probe adds one configuration container before readability.
+    expect(len(fake.created) == 8 and calls[0] == 'manifest', 'MAIN_PROBES_BEFORE_MANIFEST')
     expect(sorted(fake.removed) == sorted(fake.created), 'MAIN_PROBES_CLEAN_UP')
     expect(calls[1] == 'sources', 'MAIN_HASHES_CANDIDATE_BEFORE_CHECKER')
     expect((decoded(fake.created[fake.started[-1]][0][-1]) or ('',))[0] == deploy.READABLE_SCRIPT,
@@ -918,10 +1054,20 @@ try:
     code, receipt, calls, fake = run_main({'APP_ENV': 'production', 'TZ': 'UTC'})
     expect(code == 0 and receipt.get('status') == 'CHECKED', 'MAIN_SERVICE_ENVIRONMENT_CHECKED')
     probed = [fake.environments[container] for container, (argv, _) in fake.created.items()
-              if argv[-1] in (FPM_INFO, CLI_INFO, FPM_DUMP)]
-    expect(len(probed) == 3 and all(environment and environment.get('APP_ENV') == 'production'
-                                    and environment.get('TZ') == 'UTC' for environment in probed),
+              if argv[-1] in (FPM_INFO, CLI_INFO, FIXED_INFO, FPM_DUMP)]
+    # The fixed-binary -i probe also receives the service environment.
+    expect(len(probed) == 4 and all(environment and environment['file'].get('APP_ENV') == 'production'
+                                    and environment['file'].get('TZ') == 'UTC' for environment in probed),
            'MAIN_SERVICE_ENVIRONMENT_REACHES_PROBES')
+    code, receipt, calls, fake = run_main({'APP_ENV': 'production'},
+                                           service={'cap_add': ['NET_ADMIN'], 'cap_drop': ['NET_RAW']})
+    expect(code == 0 and receipt.get('status') == 'CHECKED', 'MAIN_SERVICE_CAPABILITIES_ACCEPTED')
+    for argv, _ in fake.created.values():
+        root = paired(argv, '--user', '0:0')
+        expect(('--cap-add=NET_ADMIN' in argv) == root and ('--cap-drop=NET_RAW' in argv) == root
+               and ('--cap-drop=ALL' in argv) == (not root), 'MAIN_SERVICE_CAPABILITIES_PROPAGATED')
+    code, receipt, calls, fake = run_main({'APP_ENV': 'production', 'PATH': None})
+    expect(code == 2 and receipt.get('reason') == reason, 'MAIN_NULL_PATH_REJECTED')
     # An image PATH with a '+' in a directory name is walked like any other.
     code, receipt, calls, fake = run_main({'APP_ENV': 'production'}, (
         'PATH=/opt/c++/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',))
