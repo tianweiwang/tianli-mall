@@ -42,6 +42,7 @@ CATALOG_KEYS = ('PHP_MARKETPLACE_ENABLED', 'MARKETPLACE_ENABLED',
 ENV_KEYS = ({'APP_ENV', *PAYMENT_TEST_KEYS, *CATALOG_KEYS}
             | {prefix + field for prefix in ('DATABASE_', 'PHP_DATABASE_') for field in DB_FIELDS})
 PROBE_TMPFS = '/tmp:rw,nosuid,nodev,noexec,size=8m,mode=1777'
+PHPINFO_SCRATCH = '/tmp/phpinfo'  # on PROBE_TMPFS, discarded with the probe container
 # The PHP service may mount only its configuration root and these data roots (plus /var/www/.constant).
 CONFIG_ROOT = PurePosixPath('/run/application')
 DATA_ROOTS = tuple(PurePosixPath(name) for name in ('/var/www/runtime', '/var/www/public/uploads', '/private',
@@ -366,10 +367,12 @@ class ProbeSettings:
 
 
 def info_probe_command(binary, flags=''):
-    """`binary flags -i` filtered in the container by PHPINFO_FILTER. The raw output is held in a shell variable first:
-    a pipe would report only the filter's exit status, so a PHP that prints phpinfo and then fails would pass."""
-    return (f'info=$({shlex.quote(binary)}{flags} -i 2>/dev/null) || exit 1; '
-            f"printf '%s\\n' \"$info\" | {php_script(PHPINFO_FILTER)}")
+    """`binary flags -i` filtered in the container by PHPINFO_FILTER. The raw output goes to a file on the probe's
+    private /tmp tmpfs first: a pipe would report only the filter's exit status (a PHP that prints phpinfo and then
+    fails would pass), and a shell variable could already be exported by the service environment, sending the whole
+    phpinfo text into the filter's environment."""
+    return (f'{shlex.quote(binary)}{flags} -i >{PHPINFO_SCRATCH} 2>/dev/null || exit 1; '
+            f'{php_script(PHPINFO_FILTER)} <{PHPINFO_SCRATCH}')
 
 
 @contextlib.contextmanager
@@ -1138,9 +1141,12 @@ def main():
     args = parser.parse_args()
     # Windows 3.12.4 is the first release whose tempfile.mkdtemp gives the 0o700 env-file folder an owner-only ACL
     # (CVE-2024-4030); before it, a shared TEMP would expose service values to other local users.
-    if sys.version_info < ((3, 12, 4) if sys.platform == 'win32' else (3, 10)):
+    # Pre-releases are refused on Windows: 3.13.0a1-a6 compare above 3.12.4 yet predate the ACL fix.
+    version = tuple(sys.version_info[:3])
+    final = getattr(sys.version_info, 'releaselevel', 'final') == 'final'
+    if (version < (3, 12, 4) or not final) if sys.platform == 'win32' else version < (3, 10):
         print(json.dumps({'status': 'REJECTED', 'reason': 'PYTHON_VERSION_UNSUPPORTED',
-                          'requires': 'Windows Python 3.12.4+; other platforms Python 3.10+'}))
+                          'requires': 'Windows Python 3.12.4+ final release; other platforms Python 3.10+'}))
         return 2
     apply_started = False
     try:

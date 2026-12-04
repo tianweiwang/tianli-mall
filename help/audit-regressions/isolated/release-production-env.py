@@ -142,10 +142,10 @@ def mounted(target, kind='bind'):
 
 
 def info_command(binary, flags=''):
-    """The probe command that prints phpinfo through the in-container filter (PHPINFO_FILTER). The output is held in
-    a variable first so a failing PHP fails the probe (a pipe reports only the filter's status)."""
-    return (f'info=$({shlex.quote(binary)}{flags} -i 2>/dev/null) || exit 1; '
-            f"printf '%s\\n' \"$info\" | {deploy.php_script(deploy.PHPINFO_FILTER)}")
+    """The probe command that prints phpinfo through the in-container filter (PHPINFO_FILTER). The raw output is
+    written to the probe's /tmp tmpfs first, so a failing PHP fails the probe and no shell variable carries it."""
+    return (f'{shlex.quote(binary)}{flags} -i >/tmp/phpinfo 2>/dev/null || exit 1; '
+            f'{deploy.php_script(deploy.PHPINFO_FILTER)} </tmp/phpinfo')
 
 
 FPM_INFO = info_command('/usr/local/sbin/php-fpm')
@@ -400,7 +400,7 @@ class FakeDocker:
             self.started.append(argv[3])
             create = self.created[argv[3]][0]
             command = create[-1]
-            if ' -i 2>/dev/null) || exit 1; ' in command:
+            if ' -i >/tmp/phpinfo 2>/dev/null || exit 1; ' in command:
                 role = FPM_INFO if paired(create, '--user', '0:0') and 'php-fpm' in command.split(' -i', 1)[0] else (
                     CLI_INFO if paired(create, '--user', '33:33') else FIXED_INFO)
             elif command.startswith('exec ') and command.endswith(' -tt 2>&1'):
@@ -1076,11 +1076,17 @@ try:
     # filter's exit status. Stand-in binary: `sh -c '...' -i` prints a phpinfo line, then exits 1.
     shell = shutil.which('sh')
     expect(shell is not None, 'SHELL_AVAILABLE_FOR_PROBE_STATUS')
-    failing = deploy.info_probe_command('sh', " -c 'echo phpinfo; exit 1'")
-    result = subprocess.run([shell, '-c', failing], capture_output=True, timeout=60)
+    with tempfile.TemporaryDirectory() as scratch:
+        failing = deploy.info_probe_command('sh', " -c 'echo phpinfo; exit 1'").replace(
+            deploy.PHPINFO_SCRATCH, PurePosixPath(Path(scratch, 'phpinfo').as_posix()).as_posix())
+        result = subprocess.run([shell, '-c', failing], capture_output=True, timeout=60)
     expect(result.returncode == 1 and result.stdout == b'', 'PROBE_PHP_FAILURE_FAILS_PROBE')
+    expect(deploy.PHPINFO_SCRATCH.startswith(deploy.PROBE_TMPFS.split(':', 1)[0] + '/'), 'PHPINFO_SCRATCH_ON_TMPFS')
     # Windows Python before 3.12.4 creates the 0o700 env-file folder without an owner-only ACL (CVE-2024-4030).
-    for version, rejected in (((3, 12, 3), True), ((3, 12, 4), False)):
+    final = lambda *v: type('V', (tuple,), {'releaselevel': 'final'})(v)
+    alpha = type('V', (tuple,), {'releaselevel': 'alpha'})((3, 13, 0))
+    for version, rejected in ((final(3, 12, 3), True), (final(3, 12, 4), False), (alpha, True),
+                              (final(3, 14, 0), False)):
         original_sys, argv, output = deploy.sys, sys.argv, io.StringIO()
         deploy.sys = type('Sys', (), {'version_info': version, 'platform': 'win32'})()
         sys.argv = ['deploy-marketplace.py', '--compose-file', 'missing.yml', '--env-file', 'missing.env',
