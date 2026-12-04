@@ -41,6 +41,9 @@ jobs:
           extensions: bcmath, gd, zip
           coverage: none
           tools: none
+          # The runtime images ship no php.ini, so PHP's built-in EGPCS applies; setup-php's php.ini-production
+          # sets GPCS, which marketplace-pre-up.php rejects by design (think\Env needs $_ENV).
+          ini-values: variables_order=EGPCS
 
       - uses: actions/setup-python@v5
         with:
