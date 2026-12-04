@@ -365,6 +365,13 @@ class ProbeSettings:
         return [*(['--env-file', self.env_file] if self.env_file else []), *(f'--env={key}' for key in self.unset)]
 
 
+def info_probe_command(binary, flags=''):
+    """`binary flags -i` filtered in the container by PHPINFO_FILTER. The raw output is held in a shell variable first:
+    a pipe would report only the filter's exit status, so a PHP that prints phpinfo and then fails would pass."""
+    return (f'info=$({shlex.quote(binary)}{flags} -i 2>/dev/null) || exit 1; '
+            f"printf '%s\\n' \"$info\" | {php_script(PHPINFO_FILTER)}")
+
+
 @contextlib.contextmanager
 def environment_file(variables):
     """A private, owner-only env-file of NAME=value lines for `docker create --env-file`, removed on exit: no value
@@ -775,7 +782,7 @@ def require_candidate_reads_environment(docker, image_id, scan_dir=None, path_di
                 (ROOT, fpm, '', 'FPM/FastCGI', 'EGPCS'),
                 ('33:33', php, '', 'Command Line Interface', 'ES'),
                 (ROOT, PHP_BINARY, STARTUP_GATE_FLAGS, 'Command Line Interface', 'ES')):
-            command = f'{shlex.quote(binary)}{flags} -i 2>/dev/null | {php_script(PHPINFO_FILTER)}'
+            command = info_probe_command(binary, flags)
             sections = phpinfo_sections(probe_image(docker, image_id, user, command, settings, environment=True))
             require(phpinfo_field(sections, '', 'Server API') == api, reason)
             require('mysql' in phpinfo_field(sections, 'PDO', 'PDO drivers').split(', '), reason)
@@ -1129,9 +1136,11 @@ def main():
     parser.add_argument('--apply', action='store_true',
                         help='run up, refresh Nginx and require supervised programs ready; default is schema check only')
     args = parser.parse_args()
-    if sys.version_info < ((3, 12) if sys.platform == 'win32' else (3, 10)):
+    # Windows 3.12.4 is the first release whose tempfile.mkdtemp gives the 0o700 env-file folder an owner-only ACL
+    # (CVE-2024-4030); before it, a shared TEMP would expose service values to other local users.
+    if sys.version_info < ((3, 12, 4) if sys.platform == 'win32' else (3, 10)):
         print(json.dumps({'status': 'REJECTED', 'reason': 'PYTHON_VERSION_UNSUPPORTED',
-                          'requires': 'Windows Python 3.12+; other platforms Python 3.10+'}))
+                          'requires': 'Windows Python 3.12.4+; other platforms Python 3.10+'}))
         return 2
     apply_started = False
     try:

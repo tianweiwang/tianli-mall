@@ -26,6 +26,8 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shlex
+import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -140,8 +142,10 @@ def mounted(target, kind='bind'):
 
 
 def info_command(binary, flags=''):
-    """The probe command that prints phpinfo through the in-container filter (PHPINFO_FILTER)."""
-    return f'{shlex.quote(binary)}{flags} -i 2>/dev/null | {deploy.php_script(deploy.PHPINFO_FILTER)}'
+    """The probe command that prints phpinfo through the in-container filter (PHPINFO_FILTER). The output is held in
+    a variable first so a failing PHP fails the probe (a pipe reports only the filter's status)."""
+    return (f'info=$({shlex.quote(binary)}{flags} -i 2>/dev/null) || exit 1; '
+            f"printf '%s\\n' \"$info\" | {deploy.php_script(deploy.PHPINFO_FILTER)}")
 
 
 FPM_INFO = info_command('/usr/local/sbin/php-fpm')
@@ -396,7 +400,7 @@ class FakeDocker:
             self.started.append(argv[3])
             create = self.created[argv[3]][0]
             command = create[-1]
-            if ' -i 2>/dev/null | ' in command:
+            if ' -i 2>/dev/null) || exit 1; ' in command:
                 role = FPM_INFO if paired(create, '--user', '0:0') and 'php-fpm' in command.split(' -i', 1)[0] else (
                     CLI_INFO if paired(create, '--user', '33:33') else FIXED_INFO)
             elif command.startswith('exec ') and command.endswith(' -tt 2>&1'):
@@ -1068,6 +1072,27 @@ try:
                and ('--cap-drop=ALL' in argv) == (not root), 'MAIN_SERVICE_CAPABILITIES_PROPAGATED')
     code, receipt, calls, fake = run_main({'APP_ENV': 'production', 'PATH': None})
     expect(code == 2 and receipt.get('reason') == reason, 'MAIN_NULL_PATH_REJECTED')
+    # Review round 9: a PHP that prints phpinfo and then exits non-zero must fail its probe, not pass through the
+    # filter's exit status. Stand-in binary: `sh -c '...' -i` prints a phpinfo line, then exits 1.
+    shell = shutil.which('sh')
+    expect(shell is not None, 'SHELL_AVAILABLE_FOR_PROBE_STATUS')
+    failing = deploy.info_probe_command('sh', " -c 'echo phpinfo; exit 1'")
+    result = subprocess.run([shell, '-c', failing], capture_output=True, timeout=60)
+    expect(result.returncode == 1 and result.stdout == b'', 'PROBE_PHP_FAILURE_FAILS_PROBE')
+    # Windows Python before 3.12.4 creates the 0o700 env-file folder without an owner-only ACL (CVE-2024-4030).
+    for version, rejected in (((3, 12, 3), True), ((3, 12, 4), False)):
+        original_sys, argv, output = deploy.sys, sys.argv, io.StringIO()
+        deploy.sys = type('Sys', (), {'version_info': version, 'platform': 'win32'})()
+        sys.argv = ['deploy-marketplace.py', '--compose-file', 'missing.yml', '--env-file', 'missing.env',
+                    '--checker-image', 'not-an-image-id']
+        try:
+            with contextlib.redirect_stdout(output):
+                code = deploy.main()
+        finally:
+            deploy.sys, sys.argv = original_sys, argv
+        printed = json.loads(output.getvalue().strip().splitlines()[-1])
+        expect(code == 2 and (printed.get('reason') == 'PYTHON_VERSION_UNSUPPORTED') == rejected,
+               'WINDOWS_PYTHON_GATE:' + '.'.join(map(str, version)))
     # An image PATH with a '+' in a directory name is walked like any other.
     code, receipt, calls, fake = run_main({'APP_ENV': 'production'}, (
         'PATH=/opt/c++/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin',))
